@@ -786,6 +786,165 @@ func add_banked_curve(center: Vector3, radius: float, from_angle: float, to_angl
 	lowest_y = minf(lowest_y, center.y - drop - half)
 
 
+## Looping: rizo vertical. Empieza en `entry` (a ras de suelo) saliendo hacia `dir`, recorre
+## `lead` en recto, da una vuelta completa de radio `radius` en el plano vertical y sale en
+## recto otra vez, desplazado `shift` hacia la derecha para no chocar con la entrada. Sin
+## velocidad suficiente la canica no llega arriba y cae al fondo del rizo.
+## Devuelve dónde acaba (a ras de suelo).
+func add_loop(entry: Vector3, dir: Vector3, radius: float, width := 2.6, shift := 3.0, lead := 2.0, wall_height := 0.9) -> Vector3:
+	dir = dir.normalized()
+	var side := dir.cross(Vector3.UP).normalized()
+	var start := entry + dir * lead
+	var steps := 120
+	# Centro del suelo y normal hacia dentro del rizo de cada punto.
+	var mids: Array[Vector3] = [entry]
+	var normals: Array[Vector3] = [Vector3.UP]
+	for i in steps + 1:
+		var angle := TAU * i / steps
+		mids.append(start + side * _loop_shift(shift, float(i) / steps) + dir * radius * sin(angle) + Vector3.UP * radius * (1.0 - cos(angle)))
+		normals.append(Vector3.UP * cos(angle) - dir * sin(angle))
+	var finish := start + side * shift + dir * lead
+	mids.append(finish)
+	normals.append(Vector3.UP)
+
+	var floor_tool := SurfaceTool.new()
+	floor_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wall_tool := SurfaceTool.new()
+	wall_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := PackedVector3Array()
+	var unused := PackedVector3Array()
+	var half := side * width / 2.0
+	for i in mids.size() - 1:
+		var l0 := mids[i] - half
+		var r0 := mids[i] + half
+		var l1 := mids[i + 1] - half
+		var r1 := mids[i + 1] + half
+		var n0 := normals[i]
+		var n1 := normals[i + 1]
+		var n := (n0 + n1).normalized()
+		_add_quad(floor_tool, faces, [l0, l1, r1, r0], n)
+		_add_quad(floor_tool, unused, [l0, r0, r1, l1], -n)
+		_add_quad(wall_tool, faces, [l0, l0 + n0 * wall_height, l1 + n1 * wall_height, l1], side)
+		_add_quad(wall_tool, faces, [r0, r1, r1 + n1 * wall_height, r0 + n0 * wall_height], -side)
+	_add_track(floor_tool, wall_tool, faces)
+	lowest_y = minf(lowest_y, entry.y)
+
+	# Guía: dentro del rizo nada empuja la canica de lado (en un tobogán de verdad lo hace la
+	# inclinación de la vía), así que chocaría con las paredes y perdería casi toda la velocidad.
+	# Mientras va pegada al suelo del rizo se le da la velocidad de lado que lleva la vía; la
+	# velocidad de avance y la gravedad no se tocan, así que si llega lenta se cae igual.
+	var center := start + Vector3.UP * radius
+	var rail := radius - 0.5
+	_animators.append(func(_t: float) -> void:
+		if marble == null or marble.freeze:
+			return
+		var rel := marble.global_position - center
+		var along := rel.dot(dir)
+		var vertical := rel.dot(Vector3.UP)
+		var lateral := rel.dot(side)
+		var dist := Vector2(along, vertical).length()
+		if absf(dist - rail) > 0.35 or lateral < -width or lateral > shift + width:
+			return
+		var angle := atan2(along, -vertical)
+		if angle < 0.0:
+			angle += TAU
+		# Abajo del todo (ángulo 0 o una vuelta) se distingue la entrada de la salida por el lado.
+		if angle > PI * 1.5 and lateral < shift * 0.5:
+			angle = 0.0
+		elif angle < PI * 0.5 and lateral > shift * 0.5:
+			angle = TAU
+		var t := angle / TAU
+		var tangent := dir * cos(angle) + Vector3.UP * sin(angle)
+		var v := marble.linear_velocity
+		var rate := shift * (1.0 - cos(TAU * t)) / TAU * v.dot(tangent) / dist
+		var target := rate + (_loop_shift(shift, t) - lateral) * 4.0
+		marble.linear_velocity = v + side * (target - v.dot(side))
+	)
+	return finish
+
+
+## Desplazamiento de lado del rizo al recorrer la fracción `t` de la vuelta (empieza y acaba suave).
+func _loop_shift(shift: float, t: float) -> float:
+	return shift * (t - sin(TAU * t) / TAU)
+
+
+## Embudo: cono que se empina cerca del agujero con el borde a la altura de `rim`
+## (centro del borde), radio `radius` y un agujero de radio `hole` en el centro, `depth` más
+## abajo, y una pared baja alrededor. Si entras de lado (saltando la pared desde un tobogán)
+## das vueltas bajando hasta caer por el agujero.
+func add_funnel(rim: Vector3, radius: float, hole: float, depth: float, wall_height := 1.0) -> void:
+	var sectors := 72
+	var rings := 14
+	var floor_tool := SurfaceTool.new()
+	floor_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wall_tool := SurfaceTool.new()
+	wall_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := PackedVector3Array()
+	var unused := PackedVector3Array()
+	for k in sectors:
+		var a0 := TAU * k / sectors
+		var a1 := TAU * (k + 1) / sectors
+		var d0 := Vector3(sin(a0), 0.0, cos(a0))
+		var d1 := Vector3(sin(a1), 0.0, cos(a1))
+		for j in rings:
+			# Anillos más juntos cerca del agujero, donde la curva es más empinada.
+			var r_out := lerpf(hole, radius, pow(float(j + 1) / rings, 1.6))
+			var r_in := lerpf(hole, radius, pow(float(j) / rings, 1.6))
+			var p0 := rim + d0 * r_in + Vector3.UP * _funnel_height(r_in, radius, hole, depth)
+			var p1 := rim + d1 * r_in + Vector3.UP * _funnel_height(r_in, radius, hole, depth)
+			var p2 := rim + d1 * r_out + Vector3.UP * _funnel_height(r_out, radius, hole, depth)
+			var p3 := rim + d0 * r_out + Vector3.UP * _funnel_height(r_out, radius, hole, depth)
+			var n := (p3 - p0).cross(p1 - p0).normalized()
+			if n.y < 0.0:
+				n = -n
+			# Las dos caras con la normal hacia arriba: por dentro es lo que se ve.
+			_add_quad(floor_tool, faces, [p0, p3, p2, p1], n)
+			_add_quad(floor_tool, unused, [p0, p1, p2, p3], n)
+		var w0 := rim + d0 * radius
+		var w1 := rim + d1 * radius
+		var up := Vector3.UP * wall_height
+		_add_quad(wall_tool, faces, [w0, w1, w1 + up, w0 + up], -(d0 + d1).normalized())
+	_add_track(floor_tool, wall_tool, faces)
+	lowest_y = minf(lowest_y, rim.y - depth)
+
+
+## Altura del embudo (respecto al borde) a la distancia `r` del centro: mitad cono recto (para
+## que no se quede dando vueltas en el borde) y mitad curva que se empina cerca del agujero.
+func _funnel_height(r: float, radius: float, hole: float, depth: float) -> float:
+	var cone := (radius - r) / (radius - hole)
+	var curve := (1.0 / r - 1.0 / radius) / (1.0 / hole - 1.0 / radius)
+	return -depth * (cone + curve) / 2.0
+
+
+## Cuerpo de una pieza de tobogán: suelo con el material de los toboganes y paredes de cristal.
+func _add_track(floor_tool: SurfaceTool, wall_tool: SurfaceTool, faces: PackedVector3Array) -> void:
+	var body := StaticBody3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	floor_tool.set_material(_track_material(Vector3.ONE * 1000.0, S_CHUTE))
+	var floor_instance := MeshInstance3D.new()
+	floor_instance.mesh = floor_tool.commit()
+	body.add_child(floor_instance)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = C_CHUTE_WALL
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass.emission_enabled = true
+	glass.emission = Color(C_CHUTE_WALL, 1.0)
+	glass.emission_energy_multiplier = 0.4
+	glass.roughness = 0.2
+	wall_tool.set_material(glass)
+	var wall_instance := MeshInstance3D.new()
+	wall_instance.mesh = wall_tool.commit()
+	wall_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(wall_instance)
+	add_child(body)
+
+
 ## Dos triángulos con la misma normal; también los añade a `faces` (colisión).
 func _add_quad(tool: SurfaceTool, faces: PackedVector3Array, corners: Array, normal: Vector3) -> void:
 	for index in [0, 1, 2, 0, 2, 3]:

@@ -1,67 +1,66 @@
 extends Level
-## Nivel 11 · Glaciar: todo resbala. Una bajada helada, una pista de hielo con parachoques y
-## una canica de acero, un puente de hielo estrecho, un disco giratorio con barreras, un
-## trampolín sobre una grieta, una bajada helada con rachas de viento y placas de hielo fino
-## que se hunden antes de la meta.
-## En el hielo la canica apenas frena: hay que empezar a girar antes de tiempo.
-
-## Hielo fino: más claro y azulado que el resto, con baldosas pequeñas (parece agrietado).
-const S_THIN_ICE := {pattern = 0, a = Color(0.93, 0.99, 1.0), b = Color(0.74, 0.9, 0.98), side = Color(0.45, 0.68, 0.85), edge = Color(1.0, 1.0, 1.0), tile_size = 0.5}
+## Nivel 11 · Looping: una gran bajada en tobogán coge velocidad para el looping, un salto
+## sobre el vacío, un embudo en el que la canica da vueltas hasta caer por el agujero a otro
+## tobogán y dos saltos más hasta la meta.
+## Si llegas lento al looping no subes: mejor no frenar en la bajada.
 
 
 func build() -> void:
 	add_start()
 
-	# Bajada helada hasta la pista de hielo
-	var slope := add_ramp(Vector3(0, 0, -3), Vector3(0, -3, -12), 5.0, S_ICE_RAMP)
-	make_icy(slope)
+	# Arranque con acelerador hasta el borde
+	add_platform(Vector3(0, 0, -7), Vector3(6, 2, 8))
+	add_boost(Vector3(0, 0, -9), Vector3.FORWARD, 6.0)
 
-	# Pista de hielo con paredes a los lados y una salida estrecha al fondo
-	add_ice_platform(Vector3(0, -3, -18), Vector3(12, 2, 12))
-	add_block(Vector3(-6.25, -2.2, -18), Vector3(0.5, 0.8, 12), S_WALL)
-	add_block(Vector3(6.25, -2.2, -18), Vector3(0.5, 0.8, 12), S_WALL)
-	add_block(Vector3(-4, -2.2, -24.25), Vector3(4.5, 0.8, 0.5), S_WALL)
-	add_block(Vector3(4, -2.2, -24.25), Vector3(4.5, 0.8, 0.5), S_WALL)
-	add_bumper(Vector3(-3.5, -3, -16))
-	add_bumper(Vector3(3.5, -3, -16))
-	add_bumper(Vector3(-2.2, -3, -21))
-	add_bumper(Vector3(2.2, -3, -21))
-	add_chaser(Vector3(-4.5, -3, -22.5), 5.0)
+	# Gran bajada en tobogán con una ese, y al fondo el looping
+	add_chute(PackedVector3Array([
+		Vector3(0, 0, -11), Vector3(0, -0.15, -13), Vector3(0, -0.5, -15), Vector3(0, -1.2, -17),
+		Vector3(0.4, -2.2, -19), Vector3(1.0, -3.6, -21.5), Vector3(0.9, -5.2, -24),
+		Vector3(0.3, -6.8, -26.5), Vector3(0, -8.3, -29), Vector3(0, -9.4, -31.5),
+		Vector3(0, -9.9, -33.5), Vector3(0, -10, -35),
+	]), 3.0, 1.4)
+	add_boost(Vector3(0, -10, -34.3), Vector3.FORWARD, 7.0, Vector2(2.4, 1.6))
+	var out := add_loop(Vector3(0, -10, -35), Vector3.FORWARD, 2.3, 3.0, 3.3)
 
-	# Puente de hielo estrecho y sin barandillas
-	var bridge := add_block(Vector3(0, -3, -30.5), Vector3(2.4, 1, 12), S_ICE)
-	make_icy(bridge)
+	# Trampolín a la salida del looping y rampa de aterrizaje al otro lado del vacío
+	add_ramp(out, out + Vector3(0, 0.9, -3.5), 3.0)
+	add_ramp(out + Vector3(0, -0.6, -6.2), out + Vector3(0, -4, -17), 9.0, S_CHUTE)
+	var rest := out + Vector3(0, -4, -21)
+	add_platform(rest, Vector3(10, 2, 8))
+	add_block(rest + Vector3(0, 0.8, -4.25), Vector3(10.5, 0.8, 0.5), S_WALL)
+	add_block(rest + Vector3(-5.25, 0.8, 0), Vector3(0.5, 0.8, 8), S_WALL)
 
-	add_platform(Vector3(0, -3, -40.5), Vector3(8, 2, 8))
-	add_block(Vector3(0, -2.2, -44.75), Vector3(8.5, 0.8, 0.5), S_WALL)
-	add_block(Vector3(-4.25, -2.2, -40.5), Vector3(0.5, 0.8, 8), S_WALL)
+	# Tobogán hacia el este que acaba por encima de la pared del embudo: la canica salta dentro
+	# de lado y da vueltas bajando hasta caer por el agujero.
+	var e := rest + Vector3(5, 0, 0)
+	var center := Vector3(18.6, -16.9, -65)
+	add_boost(rest + Vector3(3, 0, 0), Vector3.RIGHT, 4.0)
+	add_chute(PackedVector3Array([
+		e, e + Vector3(1.5, -0.3, 0), e + Vector3(3, -0.9, 0), e + Vector3(4.5, -1.3, 0),
+		e + Vector3(5.94, -1.45, 0),
+	]), 2.4, 1.0)
+	add_funnel(center, 6.0, 1.7, 3.5, 0.7)
 
-	# Disco giratorio con dos barreras que barren hacia el borde
-	add_turntable(Vector3(9, -3, -40.5), 5.0, 28.0, 2, 1.6)
+	# Por el agujero se cae a otro tobogán que baja hacia el norte
+	var below := center + Vector3(0, -6.5, 0)
+	add_chute(PackedVector3Array([
+		below + Vector3(0, 0.3, 2.5), below + Vector3(0, 0, 0), below + Vector3(0, -0.8, -3),
+		below + Vector3(-0.6, -2, -6.5), below + Vector3(-1.2, -3.2, -10), below + Vector3(-0.6, -4.2, -13),
+		below + Vector3(0, -4.8, -15.5), below + Vector3(0, -5, -17),
+	]), 4.0, 1.4)
 
-	# Al otro lado, el trampolín salta una grieta hasta una plataforma de hielo con pared
-	add_platform(Vector3(18, -3, -40.5), Vector3(8, 2, 8))
-	add_jump_pad(Vector3(20.5, -3, -40.5), Vector3.RIGHT, 8.0, 6.0)
-	add_ice_platform(Vector3(30, -3, -40.5), Vector3(8, 2, 8))
-	add_block(Vector3(34.25, -2.2, -40.5), Vector3(0.5, 0.8, 8.5), S_WALL)
-	add_block(Vector3(30, -2.2, -36.25), Vector3(8.5, 0.8, 0.5), S_WALL)
+	# Dos saltos seguidos
+	var j1 := below + Vector3(0, -5, -17)
+	add_ramp(j1, j1 + Vector3(0, 0.8, -3), 3.0)
+	add_ramp(j1 + Vector3(0, -0.6, -7.5), j1 + Vector3(0, -3, -15), 8.0, S_CHUTE)
+	var j2 := j1 + Vector3(0, -3, -15)
+	add_ramp(j2, j2 + Vector3(0, 0.8, -3), 3.0)
+	add_ramp(j2 + Vector3(0, -0.6, -7.5), j2 + Vector3(0, -2.5, -13), 8.0, S_CHUTE)
 
-	# Bajada helada hacia la meta, con rachas de viento de costado
-	var descent := add_ramp(Vector3(30, -3, -44.5), Vector3(30, -7, -56.5), 3.6, S_ICE_RAMP)
-	make_icy(descent)
-	add_wind(Vector3(30, -5, -48.5), Vector3(8, 5, 4), Vector3.LEFT, 10.0, 3.0)
-	add_wind(Vector3(30, -6.3, -53), Vector3(8, 5, 4), Vector3.RIGHT, 10.0, 3.0, 0.5)
-
-	add_platform(Vector3(30, -7, -60.5), Vector3(8, 2, 8))
-	add_block(Vector3(30, -6.2, -64.75), Vector3(8.5, 0.8, 0.5), S_WALL)
-	add_block(Vector3(25.75, -6.2, -60.5), Vector3(0.5, 0.8, 8), S_WALL)
-
-	# Placas de hielo fino que se hunden al poco de pisarlas: no te pares
-	for i in 3:
-		add_crumble(Vector3(35.5 + i * 3.0, -7, -60.5), Vector3(3, 1, 3), 0.75, 3.0, S_THIN_ICE)
-
-	add_platform(Vector3(47, -7, -60.5), Vector3(8, 2, 8))
-	add_block(Vector3(51.25, -6.2, -60.5), Vector3(0.5, 0.8, 8.5), S_WALL)
-	add_block(Vector3(47, -6.2, -64.75), Vector3(8.5, 0.8, 0.5), S_WALL)
-	add_block(Vector3(47, -6.2, -56.25), Vector3(8.5, 0.8, 0.5), S_WALL)
-	add_goal(Vector3(48, -7, -60.5))
+	# Meta
+	var goal := j2 + Vector3(0, -2.5, -17)
+	add_platform(goal, Vector3(8, 2, 8))
+	add_block(goal + Vector3(0, 0.8, -4.25), Vector3(8.5, 0.8, 0.5), S_WALL)
+	add_block(goal + Vector3(-4.25, 0.8, 0), Vector3(0.5, 0.8, 8), S_WALL)
+	add_block(goal + Vector3(4.25, 0.8, 0), Vector3(0.5, 0.8, 8), S_WALL)
+	add_goal(goal + Vector3(0, 0, -1))

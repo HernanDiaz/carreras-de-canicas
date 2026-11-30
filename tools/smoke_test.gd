@@ -36,7 +36,7 @@ func _ready() -> void:
 	await _check_speed_trail()
 	_check_catapult_aim()
 	await _check_coaster_routes()
-	await _check_glacier_routes()
+	await _check_loop_routes()
 	await _check_overlay_fits()
 	await _check_menu_fits()
 	for i in GameState.LEVELS.size():
@@ -596,10 +596,11 @@ func _steer_banked_curve(p: Vector3, v: Vector3) -> Vector2:
 	return Vector2(push.x, -push.z).limit_length(1.0)
 
 
-## Nivel 11 (Glaciar) a ciegas, tramo a tramo: hacia delante se baja a la pista de hielo, se
-## pasa entre los parachoques y se cruza el puente; a la derecha, el disco y el trampolín sobre
-## la grieta; hacia delante otra vez, la bajada con viento, y a la derecha el hielo fino.
-func _check_glacier_routes() -> void:
+## Nivel 11 (Looping) a ciegas, tramo a tramo: hacia delante se baja por el tobogán, se da
+## la vuelta al looping y se salta el vacío; a la derecha se entra en el embudo y se cae por
+## el agujero; y hacia delante, los dos saltos hasta la meta. El looping también tiene que
+## salir sin empujar en la bajada (solo con el acelerador), si no sería demasiado exigente.
+func _check_loop_routes() -> void:
 	var level: Level = load("res://levels/level_11.gd").new()
 	var marble: Marble = load("res://scenes/marble.tscn").instantiate()
 	var camera := Camera3D.new()
@@ -611,15 +612,14 @@ func _check_glacier_routes() -> void:
 	marble.camera = camera
 	marble.release()
 	var goal := level.goal_center
-	# [nombre, salida, piloto, segundos, comprobación]
+	var after_loop := func(p: Vector3) -> bool: return p.z < -56.0 and absf(p.x - 3.3) < 4.5 and absf(p.y + 13.5) < 0.15
+	# [nombre, salida, piloto, segundos, comprobación, cuenta para el tiempo]
 	var routes := [
-		["pista de hielo y puente", level.spawn_point, _steer_glacier_rink, 14.0,
-			func(p: Vector3) -> bool: return p.z < -38.0 and absf(p.x) < 3.5 and p.y > -2.6],
-		["disco y trampolín", Vector3(0, -2, -40.5), _steer_glacier_disc, 12.0,
-			func(p: Vector3) -> bool: return p.x > 27.0 and absf(p.z + 40.5) < 3.8 and p.y > -2.6 and p.y < -2.4],
-		["bajada con viento", Vector3(30, -2, -40.5), _steer_glacier_descent, 12.0,
-			func(p: Vector3) -> bool: return p.z < -57.0 and absf(p.x - 30.0) < 3.5 and absf(p.y + 6.5) < 0.15],
-		["hielo fino", Vector3(30, -6, -60.5), _steer_glacier_thin_ice, 10.0,
+		["looping sin empujar", level.spawn_point, _steer_loop_idle, 14.0, after_loop, false],
+		["bajada y looping", level.spawn_point, _steer_loop_descent, 14.0, after_loop],
+		["embudo", Vector3(3.3, -13, -60), _steer_loop_funnel, 20.0,
+			func(p: Vector3) -> bool: return p.y < -23.9 and p.z < -68.0 and absf(p.x - 18.6) < 2.5],
+		["saltos", Vector3(18.6, -22.9, -66), _steer_loop_jumps, 14.0,
 			func(p: Vector3) -> bool: return Vector2(p.x - goal.x, p.z - goal.z).length() < 3.5 and absf(p.y - goal.y - 0.5) < 0.15],
 	]
 	var run_time := 0.0
@@ -643,7 +643,8 @@ func _check_glacier_routes() -> void:
 			_failures.append("nivel 11, %s: acaba en %s" % [route[0], pos.snapped(Vector3.ONE * 0.1)])
 		else:
 			print("SMOKE nivel 11, %s: bien en %.1f s (%s)" % [route[0], frames / 60.0, pos.snapped(Vector3.ONE * 0.1)])
-		run_time += frames / 60.0
+		if route.size() < 6 or route[5]:
+			run_time += frames / 60.0
 	var stars: Array = GameState.LEVELS[10].stars
 	print("SMOKE nivel 11: recorrido en %.1f s (estrellas %s)" % [run_time, stars])
 	if run_time > stars[0]:
@@ -664,20 +665,30 @@ func _steer_towards(p: Vector3, v: Vector3, x_line: float, dir: Vector3, speed: 
 	return Vector2(push.x, -push.z).limit_length(1.0)
 
 
-func _steer_glacier_rink(p: Vector3, v: Vector3) -> Vector2:
-	return _steer_towards(p, v, 0.0, Vector3.FORWARD, 6.0)
+## Bajada y looping: hacia delante por el tobogán y, dentro del rizo, sin tocar nada.
+func _steer_loop_descent(p: Vector3, v: Vector3) -> Vector2:
+	if p.z < -35.5 and p.z > -40.0 and p.y > -9.6:
+		return Vector2.ZERO
+	return _steer_towards(p, v, 3.3 if p.x > 1.8 else 0.0, Vector3.FORWARD, 15.0)
 
 
-func _steer_glacier_disc(p: Vector3, v: Vector3) -> Vector2:
-	return _steer_towards(p, v, 0.0, Vector3.RIGHT, 7.0, -40.5)
+## Sin empujar en la bajada: solo hacia delante para salir de la plataforma y luego nada.
+func _steer_loop_idle(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 0.0, Vector3.FORWARD, 6.0) if p.z > -12.0 else Vector2.ZERO
 
 
-func _steer_glacier_descent(p: Vector3, v: Vector3) -> Vector2:
-	return _steer_towards(p, v, 30.0, Vector3.FORWARD, 5.0)
+## Embudo: a la derecha hasta entrar y luego un poco hacia el centro para ir bajando.
+func _steer_loop_funnel(p: Vector3, v: Vector3) -> Vector2:
+	if p.x < 14.3 and p.y > -15.8:
+		return _steer_towards(p, v, 0.0, Vector3.RIGHT, 7.0, -60.0)
+	if p.y < -21.0:
+		return Vector2(0, 1)
+	var to_center := Vector3(18.6 - p.x, 0.0, -65.0 - p.z).normalized() * 0.6
+	return Vector2(to_center.x, -to_center.z)
 
 
-func _steer_glacier_thin_ice(p: Vector3, v: Vector3) -> Vector2:
-	return _steer_towards(p, v, 0.0, Vector3.RIGHT, 6.0, -60.5)
+func _steer_loop_jumps(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 18.6, Vector3.FORWARD, 9.0)
 
 
 ## Nivel 10 (Montaña rusa) recorrido a ciegas, tramo a tramo: inclinando hacia delante se baja
@@ -739,7 +750,7 @@ func _check_coaster_routes() -> void:
 			if route[2] is Callable:
 				_steer(route[2].call(marble.global_position, marble.linear_velocity))
 			await get_tree().physics_frame
-			if _i % 15 == 0 and OS.has_environment("TRACE_ROUTES"):
+			if (_i % 15 == 0 or (marble.global_position.z < -32.0 and marble.global_position.z > -41.0 and marble.global_position.x < 2.0)) and OS.has_environment("TRACE_ROUTES"):
 				print("TRACE %s %.2f %s v=%s suelo=%s" % [route[0], _i / 60.0, marble.global_position.snapped(Vector3.ONE * 0.01), marble.linear_velocity.snapped(Vector3.ONE * 0.1), marble.is_grounded()])
 			if route[4].call(marble.global_position):
 				reached = true

@@ -55,7 +55,7 @@ levels/level_01.gd ...     Un script por nivel
 | 8 | Vendaval | Rachas de viento, balancines, cresta estrecha, laberinto |
 | 9 | La gran torre | Barriles rodando, ascensor, torres, medio tubo y meta en un disco giratorio |
 | 10 | Montaña rusa | Tobogán de bajada con curvas, trampolín sobre el vacío, catapulta, medio tubo, espiral de dos vueltas (o atajo por un puente estrecho hasta otra catapulta), colinas para despegar y curva peraltada sin paredes hasta la meta |
-| 11 | Glaciar | Bajada helada, pista de hielo con parachoques y una canica de acero, puente de hielo estrecho, disco giratorio con barreras, trampolín sobre una grieta, bajada helada con rachas de viento y placas de hielo fino que se hunden |
+| 11 | Looping | Gran bajada en tobogán con acelerador hasta un looping, salto sobre el vacío, un embudo en el que la canica da vueltas hasta caer por el agujero a otro tobogán y dos saltos más hasta la meta |
 
 Un nivel puede llevar un consejo (`tip` en `GameState.LEVELS`, una clave de traducción) que sale con el "¡Ya!" hasta que lo superas por primera vez. Lo llevan todos menos el 1 (que explica los controles), cada uno sobre su peligro nuevo. En la pausa el consejo sale siempre, debajo del nombre del nivel.
 
