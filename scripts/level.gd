@@ -814,11 +814,11 @@ func add_worm(hole: Vector3, area_top: Vector3, area_size: Vector2, speed := 3.2
 
 
 ## Baldosa que tiembla al pisarla, se cae y reaparece al rato.
-func add_crumble(top: Vector3, size: Vector3, delay := 0.6, respawn_time := 3.0) -> void:
+func add_crumble(top: Vector3, size: Vector3, delay := 0.6, respawn_time := 3.0, style: Dictionary = S_CRUMBLE) -> void:
 	var body := AnimatableBody3D.new()
 	var rest := top - Vector3(0, size.y / 2.0, 0)
 	body.position = rest
-	var parts := _add_box(body, size, S_CRUMBLE)
+	var parts := _add_box(body, size, style)
 	add_child(body)
 	lowest_y = minf(lowest_y, top.y)
 

@@ -36,6 +36,7 @@ func _ready() -> void:
 	await _check_speed_trail()
 	_check_catapult_aim()
 	await _check_coaster_routes()
+	await _check_glacier_routes()
 	await _check_overlay_fits()
 	await _check_menu_fits()
 	for i in GameState.LEVELS.size():
@@ -595,6 +596,90 @@ func _steer_banked_curve(p: Vector3, v: Vector3) -> Vector2:
 	return Vector2(push.x, -push.z).limit_length(1.0)
 
 
+## Nivel 11 (Glaciar) a ciegas, tramo a tramo: hacia delante se baja a la pista de hielo, se
+## pasa entre los parachoques y se cruza el puente; a la derecha, el disco y el trampolín sobre
+## la grieta; hacia delante otra vez, la bajada con viento, y a la derecha el hielo fino.
+func _check_glacier_routes() -> void:
+	var level: Level = load("res://levels/level_11.gd").new()
+	var marble: Marble = load("res://scenes/marble.tscn").instantiate()
+	var camera := Camera3D.new()
+	level.marble = marble
+	add_child(level)
+	level.build()
+	add_child(camera)
+	add_child(marble)
+	marble.camera = camera
+	marble.release()
+	var goal := level.goal_center
+	# [nombre, salida, piloto, segundos, comprobación]
+	var routes := [
+		["pista de hielo y puente", level.spawn_point, _steer_glacier_rink, 14.0,
+			func(p: Vector3) -> bool: return p.z < -38.0 and absf(p.x) < 3.5 and p.y > -2.6],
+		["disco y trampolín", Vector3(0, -2, -40.5), _steer_glacier_disc, 12.0,
+			func(p: Vector3) -> bool: return p.x > 27.0 and absf(p.z + 40.5) < 3.8 and p.y > -2.6 and p.y < -2.4],
+		["bajada con viento", Vector3(30, -2, -40.5), _steer_glacier_descent, 12.0,
+			func(p: Vector3) -> bool: return p.z < -57.0 and absf(p.x - 30.0) < 3.5 and absf(p.y + 6.5) < 0.15],
+		["hielo fino", Vector3(30, -6, -60.5), _steer_glacier_thin_ice, 10.0,
+			func(p: Vector3) -> bool: return Vector2(p.x - goal.x, p.z - goal.z).length() < 3.5 and absf(p.y - goal.y - 0.5) < 0.15],
+	]
+	var run_time := 0.0
+	for route in routes:
+		marble.respawn(route[1])
+		await get_tree().physics_frame
+		var reached := false
+		var frames := 0
+		for _i in int(route[3] * 60.0):
+			frames += 1
+			_steer(route[2].call(marble.global_position, marble.linear_velocity))
+			await get_tree().physics_frame
+			if _i % 15 == 0 and OS.has_environment("TRACE_ROUTES"):
+				print("TRACE %s %.2f %s v=%s" % [route[0], _i / 60.0, marble.global_position.snapped(Vector3.ONE * 0.01), marble.linear_velocity.snapped(Vector3.ONE * 0.1)])
+			if route[4].call(marble.global_position):
+				reached = true
+				break
+		_steer(Vector2.ZERO)
+		var pos := marble.global_position
+		if not reached:
+			_failures.append("nivel 11, %s: acaba en %s" % [route[0], pos.snapped(Vector3.ONE * 0.1)])
+		else:
+			print("SMOKE nivel 11, %s: bien en %.1f s (%s)" % [route[0], frames / 60.0, pos.snapped(Vector3.ONE * 0.1)])
+		run_time += frames / 60.0
+	var stars: Array = GameState.LEVELS[10].stars
+	print("SMOKE nivel 11: recorrido en %.1f s (estrellas %s)" % [run_time, stars])
+	if run_time > stars[0]:
+		_failures.append("nivel 11: el piloto tarda %.1f s, más que las tres estrellas (%s)" % [run_time, stars[0]])
+	marble.free()
+	camera.free()
+	level.free()
+
+
+## Piloto que lleva la canica hacia `x` (centrada) a la velocidad `speed` en la dirección `dir`.
+func _steer_towards(p: Vector3, v: Vector3, x_line: float, dir: Vector3, speed: float, z_line := INF) -> Vector2:
+	var want := dir * speed
+	if z_line != INF:
+		want.z += (z_line - p.z) * 1.5
+	else:
+		want.x += (x_line - p.x) * 1.5
+	var push := (want - Vector3(v.x, 0.0, v.z)) * 0.5
+	return Vector2(push.x, -push.z).limit_length(1.0)
+
+
+func _steer_glacier_rink(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 0.0, Vector3.FORWARD, 6.0)
+
+
+func _steer_glacier_disc(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 0.0, Vector3.RIGHT, 7.0, -40.5)
+
+
+func _steer_glacier_descent(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 30.0, Vector3.FORWARD, 5.0)
+
+
+func _steer_glacier_thin_ice(p: Vector3, v: Vector3) -> Vector2:
+	return _steer_towards(p, v, 0.0, Vector3.RIGHT, 6.0, -60.5)
+
+
 ## Nivel 10 (Montaña rusa) recorrido a ciegas, tramo a tramo: inclinando hacia delante se baja
 ## por el tobogán, se pasa el trampolín y la catapulta te sube; el medio tubo te deja abajo, la
 ## espiral (o el atajo) en las colinas, y siguiendo la curva peraltada se llega a la meta.
@@ -1047,7 +1132,8 @@ func _check_level(index: int) -> void:
 			TranslationServer.set_locale(locale)
 			var texts: Array[String] = [tr("GO") + "
 " + tr("MOUSE_HINT"), tr("GO") + "
-" + tr("TILT_HINT"),
+" + tr("TILT_HINT"), tr("GO") + "
+" + tr("TOUCH_HINT"),
 					"%s
 3" % tr(GameState.LEVELS[8].name), tr("HOLD_FMT") % 3]
 			for level_info: Dictionary in GameState.LEVELS:
