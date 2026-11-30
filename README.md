@@ -31,6 +31,7 @@ scripts/chaser.gd          Canica de acero enemiga
 scripts/marble.gd          Control por inclinación, hielo y plataformas móviles
 scripts/ui.gd              Tema visual y paneles de la interfaz
 scripts/ghost.gd           Canica fantasma (graba y repite la mejor vuelta)
+scripts/skins.gd           Acabados de canica que se desbloquean con estrellas (solo aspecto)
 scripts/game_services.gd   Autoload: clasificaciones y logros de Game Center y Play Games
 scripts/audio.gd           Autoload: efectos, música y vibración
 sounds/                    Sonidos y músicas (generados con tools/make_sounds.py)
@@ -59,6 +60,7 @@ Un nivel puede llevar un consejo (`tip` en `GameState.LEVELS`, una clave de trad
 Superar un nivel desbloquea el siguiente. El progreso y los récords se guardan en `user://progreso.cfg`.
 
 **Estrellas:** terminar da 1 estrella; bajar de los dos tiempos de `stars` de cada nivel (en `game_state.gd`) da la 2.ª y la 3.ª.
+**Canicas** (menú principal): 6 acabados (clásica, cristal, pelota de playa, metal, lunares y neón) que se abren con el total de estrellas (`Skins.LIST`). Solo cambian el aspecto. En las carreras Wi‑Fi cada uno lleva su acabado teñido con el color de su puesto, para distinguirse; el acabado viaja en el RPC `_update_skin` (aparte, para que las versiones de antes sigan pudiendo jugar juntas y vean la canica clásica).
 **Fantasma:** al batir un récord se guarda la vuelta en `user://fantasmas/nivel_N.bin` y en la siguiente partida en solitario corres contra ella (se desactiva en Opciones).
 **Clasificaciones mundiales** (`scripts/game_services.gd`): una por nivel, solo partidas en solitario.
 - iOS: Game Center, identificadores `level_1_time` … `level_9_time` (App Store Connect, tiempo en centésimas). El plugin GameCenterKit se compila en el workflow de iOS.

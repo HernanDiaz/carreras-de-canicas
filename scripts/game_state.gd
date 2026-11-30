@@ -54,6 +54,9 @@ var levels_seen := LEVELS.size()
 const LEVELS_BEFORE_SEEN := 9
 
 # Opciones
+
+## Acabado de canica elegido (Skins); si deja de estar desbloqueado se usa el clásico.
+var skin := 0
 var tilt_degrees := 20.0
 ## false = la inclinación máxima se elige sola según el tamaño de pantalla.
 var tilt_custom := false
@@ -184,6 +187,11 @@ func total_stars() -> int:
 	for index in LEVELS.size():
 		total += stars_of(index)
 	return total
+
+
+## Acabado con el que se juega: el elegido si ya está desbloqueado; si no, el clásico.
+func current_skin() -> int:
+	return skin if Skins.is_unlocked(skin, total_stars()) else Skins.CLASSIC
 
 
 func reset_progress() -> void:
@@ -323,6 +331,7 @@ func save_data() -> void:
 	cfg.set_value("opciones", "nombre", player_name)
 	cfg.set_value("opciones", "ultima_ip", last_ip)
 	cfg.set_value("opciones", "idioma", language)
+	cfg.set_value("opciones", "canica", skin)
 	cfg.save(SAVE_PATH)
 
 
@@ -359,6 +368,7 @@ func _apply_config(cfg: ConfigFile) -> void:
 	last_ip = _value(cfg, "opciones", "ultima_ip", "")
 	if not last_ip.is_valid_ip_address():
 		last_ip = ""
+	skin = Skins.valid(_value(cfg, "opciones", "canica", 0))
 	language = _value(cfg, "opciones", "idioma", language)
 	if language not in LANGUAGES:
 		language = ""

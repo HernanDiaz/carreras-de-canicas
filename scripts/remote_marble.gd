@@ -16,12 +16,10 @@ var _has_state := false
 var _ball: MeshInstance3D
 
 
-func setup(mesh: Mesh, color: Color, player_name: String) -> void:
+func setup(mesh: Mesh, color: Color, player_name: String, skin := Skins.CLASSIC) -> void:
 	_ball = MeshInstance3D.new()
 	_ball.mesh = mesh
-	var material: StandardMaterial3D = (mesh as SphereMesh).material.duplicate()
-	material.albedo_color = color
-	_ball.material_override = material
+	Skins.apply(_ball, skin, color)
 	add_child(_ball)
 
 	var label := Label3D.new()

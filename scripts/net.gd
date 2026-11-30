@@ -29,7 +29,7 @@ const COLORS := [Color(0.7, 0.85, 1.0), Color(1.0, 0.45, 0.4), Color(0.5, 1.0, 0
 ## Si alguien tarda en cargar el nivel, la carrera empieza igualmente pasado este tiempo.
 const LOAD_TIMEOUT := 8.0
 
-## id -> {name, slot}
+## id -> {name, slot, skin} (skin falta si el jugador tiene una versión sin acabados)
 var players := {}
 var level_index := 0
 var in_race := false
@@ -81,6 +81,11 @@ func color_of(id: int) -> Color:
 	return COLORS[players.get(id, {}).get("slot", 0) % COLORS.size()]
 
 
+func skin_of(id: int) -> int:
+	var skin: Variant = players.get(id, {}).get("skin", 0)
+	return Skins.valid(skin) if skin is int else Skins.CLASSIC
+
+
 # --- Sala -----------------------------------------------------------------
 
 ## Nombre de jugador tal como se guarda y se enseña: sin espacios en los bordes, 16 letras
@@ -114,7 +119,7 @@ func host(player_name: String) -> Error:
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
-	players = {1: {name = clean_name(player_name), slot = 0}}
+	players = {1: {name = clean_name(player_name), slot = 0, skin = GameState.current_skin()}}
 	level_index = 0
 	stop_discovery()
 	_beacon = PacketPeerUDP.new()
@@ -184,6 +189,7 @@ func _is_172_private(ip: String) -> bool:
 
 func _on_connected() -> void:
 	_register.rpc_id(1, _pending_name)
+	_update_skin.rpc_id(1, GameState.current_skin())
 	joined.emit()
 
 
@@ -455,3 +461,17 @@ func _sender() -> int:
 	# En llamadas locales (el anfitrión a sí mismo) el remitente es 0.
 	var id := multiplayer.get_remote_sender_id()
 	return id if id != 0 else multiplayer.get_unique_id()
+
+
+## Acabado de canica de un invitado. Es un RPC aparte (y el último del archivo, también por
+## orden alfabético) para no cambiar los demás: así se puede seguir jugando con versiones de
+## antes de los acabados (las de antes lo ignoran y ven la canica clásica).
+@rpc("any_peer", "reliable")
+func _update_skin(skin: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if not players.has(id) or in_race:
+		return
+	players[id].skin = Skins.valid(skin)
+	_sync_to_all()

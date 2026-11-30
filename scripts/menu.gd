@@ -36,6 +36,10 @@ var _level_next: Button
 var _start_button: Button
 var _waiting_box: HBoxContainer
 var _waiting_label: Label
+var _skin_grid: GridContainer
+var _skin_stars: Label
+var _skin_preview: MeshInstance3D
+var _skin_preview_name: Label
 
 @onready var ui_root: Control = $UI/Root
 @onready var pivot: Node3D = $CameraPivot
@@ -53,6 +57,7 @@ func _ready() -> void:
 	_screens.levels = _build_levels()
 	_screens.ranking = _build_ranking()
 	_screens.options = _build_options()
+	_screens.marbles = _build_marbles()
 	_screens.multi = _build_multi()
 	_screens.lobby = _build_lobby()
 	for screen in _screens.values():
@@ -95,6 +100,8 @@ func _process(delta: float) -> void:
 	var angle := _t * 0.8
 	_marble_visual.position = Vector3(cos(angle) * 3.0, 0.5, sin(angle) * 3.0)
 	_marble_visual.basis = Basis(Vector3(cos(angle), 0, sin(angle)), -angle * 3.0 / 0.5)
+	if _current == "marbles":
+		_skin_preview.rotation = Vector3(0.35, _t * 1.2, 0.0)
 
 
 func _notification(what: int) -> void:
@@ -187,6 +194,10 @@ func _show(screen_name: String) -> void:
 		_fill_level_grid()
 	if screen_name == "ranking":
 		_fill_ranking_grid()
+	if screen_name == "marbles":
+		_fill_skin_grid()
+	if _current == "marbles" and screen_name != "marbles":
+		GameState.save_data()
 	if screen_name == "main":
 		_continue_button.visible = not GameState.best_times.is_empty()
 		_continue_button.text = tr("CONTINUE_FMT") % (GameState.suggested_level() + 1)
@@ -199,6 +210,8 @@ func _show(screen_name: String) -> void:
 	var first := _first_button(_screens[screen_name])
 	if screen_name == "levels" and _suggested_card != null:
 		first = _suggested_card
+	if screen_name == "marbles" and GameState.current_skin() < _skin_grid.get_child_count():
+		first = _skin_grid.get_child(GameState.current_skin())
 	if first != null:
 		first.grab_focus()
 
@@ -220,6 +233,9 @@ func _build_main() -> Control:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
 	box.add_child(row)
+	var marbles := UI.button(tr("MENU_MARBLES"), func() -> void: _show("marbles"), 182.0)
+	marbles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(marbles)
 	var options := UI.button(tr("MENU_OPTIONS"), func() -> void: _show("options"), 182.0)
 	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(options)
@@ -443,6 +459,107 @@ func _new_badge() -> Label:
 	badge.position = Vector2(10, 8)
 	badge.name = "NewBadge"
 	return badge
+
+
+## Elegir canica: los acabados se abren con estrellas. A la izquierda, la canica girando con
+## el acabado de la tarjeta que tiene el foco (también las bloqueadas, para ver qué te espera).
+func _build_marbles() -> Control:
+	var box := _screen_box()
+	var title_row := HBoxContainer.new()
+	title_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_row.add_theme_constant_override("separation", 12)
+	title_row.add_child(UI.label(tr("MENU_MARBLES"), 56, UI.C_ACCENT))
+	title_row.add_child(UI.spacer(0))
+	var star := UI.stars(1, 40.0, 1)
+	star.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(star)
+	_skin_stars = UI.label("", 34, UI.C_STAR)
+	title_row.add_child(_skin_stars)
+	box.add_child(title_row)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	box.add_child(row)
+	var preview_box := VBoxContainer.new()
+	preview_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(preview_box)
+	var view_box := SubViewportContainer.new()
+	view_box.custom_minimum_size = Vector2(260, 260)
+	view_box.stretch = true
+	preview_box.add_child(view_box)
+	var view := SubViewport.new()
+	view.own_world_3d = true
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_WHEN_PARENT_VISIBLE
+	view_box.add_child(view)
+	var env := WorldEnvironment.new()
+	env.environment = (load("res://scenes/environment.tres") as Environment).duplicate()
+	env.environment.background_mode = Environment.BG_CLEAR_COLOR
+	view.add_child(env)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-45, -30, 0)
+	view.add_child(light)
+	var cam := Camera3D.new()
+	cam.position = Vector3(0, 0, 2.4)
+	cam.fov = 40.0
+	view.add_child(cam)
+	_skin_preview = MeshInstance3D.new()
+	_skin_preview.mesh = _marble_visual.mesh
+	view.add_child(_skin_preview)
+	_skin_preview_name = UI.label("", 30)
+	preview_box.add_child(_skin_preview_name)
+
+	_skin_grid = GridContainer.new()
+	_skin_grid.columns = 2
+	_skin_grid.add_theme_constant_override("h_separation", 16)
+	_skin_grid.add_theme_constant_override("v_separation", 16)
+	row.add_child(_skin_grid)
+	box.add_child(UI.spacer(4))
+	var back := UI.button(tr("BACK"), func() -> void: _show("main"), 300.0)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(back)
+	return box.get_parent()
+
+
+func _fill_skin_grid() -> void:
+	_clear(_skin_grid)
+	var stars := GameState.total_stars()
+	var current := GameState.current_skin()
+	for i in Skins.count():
+		var detail: String
+		if not Skins.is_unlocked(i, stars):
+			detail = tr("SKIN_NEED_FMT") % Skins.stars_needed(i)
+		elif i == current:
+			detail = tr("SKIN_IN_USE")
+		else:
+			detail = ""
+		var index := i
+		var card := UI.button("%s\n%s" % [tr(Skins.LIST[i].name), detail], func() -> void: _choose_skin(index), 300.0)
+		card.custom_minimum_size.y = 100
+		card.add_theme_font_size_override("font_size", 26)
+		# Bloqueadas: se pueden mirar (foco) pero no elegir.
+		card.modulate = Color.WHITE if Skins.is_unlocked(i, stars) else Color(1, 1, 1, 0.55)
+		card.focus_entered.connect(func() -> void: _preview_skin(index))
+		card.mouse_entered.connect(func() -> void: _preview_skin(index))
+		_skin_grid.add_child(card)
+	_skin_stars.text = "%d / %d" % [stars, GameState.LEVELS.size() * 3]
+	_preview_skin(current)
+
+
+func _preview_skin(skin: int) -> void:
+	Skins.apply(_skin_preview, skin, Skins.solo_color(skin))
+	_skin_preview_name.text = tr(Skins.LIST[skin].name)
+
+
+func _choose_skin(skin: int) -> void:
+	if not Skins.is_unlocked(skin, GameState.total_stars()):
+		_preview_skin(skin)
+		return
+	GameState.skin = skin
+	Skins.apply(_marble_visual, skin, Skins.solo_color(skin))
+	_fill_skin_grid()
+	_skin_grid.get_child(skin).grab_focus()
 
 
 func _build_options() -> Control:
@@ -782,3 +899,5 @@ func _build_background() -> void:
 	_marble_visual.mesh = marble_scene.get_node("Mesh").mesh
 	marble_scene.free()
 	add_child(_marble_visual)
+	var skin := GameState.current_skin()
+	Skins.apply(_marble_visual, skin, Skins.solo_color(skin))

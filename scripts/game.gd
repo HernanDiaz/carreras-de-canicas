@@ -125,7 +125,10 @@ func _ready() -> void:
 	if race:
 		respawn_point += START_OFFSETS[Net.my_slot() % START_OFFSETS.size()]
 		_setup_race()
-	elif GameState.show_ghost:
+	else:
+		var skin := GameState.current_skin()
+		Skins.apply(marble.get_node("Mesh"), skin, Skins.solo_color(skin))
+	if not race and GameState.show_ghost:
 		_ghost = Ghost.load_for(GameState.current_level, (marble.get_node("Mesh") as MeshInstance3D).mesh)
 		if _ghost != null:
 			add_child(_ghost)
@@ -424,6 +427,7 @@ func _finish(won: bool) -> void:
 	if won:
 		Audio.play("win")
 		Audio.vibrate(120)
+		var stars_before := GameState.total_stars()
 		var had_record := GameState.best_times.has(GameState.current_level)
 		var previous: float = GameState.best_times.get(GameState.current_level, 0.0)
 		var record := GameState.complete_level(GameState.current_level, elapsed, _recorder.samples)
@@ -436,6 +440,7 @@ func _finish(won: bool) -> void:
 		if time_left < 3.0:
 			GameServices.unlock("close_call")
 		_show_message(tr("GOAL"), 1.3)
+		var new_skins := Skins.unlocked_between(stars_before, GameState.total_stars())
 		var subtitle := tr("TIME_FMT") % elapsed + "   ·   " + tr("FALLS_FMT") % _respawns
 		# Diferencia con el récord anterior: "-0.84" si lo has batido, "+1.20" si no.
 		var diff := "  (%+.2f)" % (elapsed - previous) if had_record else ""
@@ -460,6 +465,9 @@ func _finish(won: bool) -> void:
 		var title := tr("LEVEL_CLEARED") if GameState.has_next_level() else tr("GAME_COMPLETED")
 		get_tree().create_timer(1.4).timeout.connect(func() -> void:
 			_show_overlay(title, subtitle, buttons, UI.stars(stars, 64.0))
+			# Canica nueva desbloqueada con las estrellas de esta vuelta.
+			if not new_skins.is_empty():
+				_show_message(tr("SKIN_UNLOCKED_FMT") % tr(Skins.LIST[new_skins.back()].name), 3.0)
 			# Un "ding" por estrella, cada uno más agudo.
 			for i in stars:
 				get_tree().create_timer(0.2 + 0.25 * i).timeout.connect(Audio.play.bind("star", 0.0, 1.0 + 0.12 * i))
@@ -546,11 +554,7 @@ func _restart() -> void:
 
 func _setup_race() -> void:
 	state = State.WAITING
-	var color := Net.color_of(Net.my_id())
-	var ball: MeshInstance3D = marble.get_node("Mesh")
-	var material: StandardMaterial3D = (ball.mesh as SphereMesh).material.duplicate()
-	material.albedo_color = color
-	ball.material_override = material
+	Skins.apply(marble.get_node("Mesh"), Net.skin_of(Net.my_id()), Net.color_of(Net.my_id()))
 
 	for id in Net.players:
 		if id != Net.my_id():
@@ -575,7 +579,7 @@ func _setup_race() -> void:
 
 func _add_remote(id: int) -> void:
 	var remote := RemoteMarble.new()
-	remote.setup((marble.get_node("Mesh") as MeshInstance3D).mesh, Net.color_of(id), Net.players[id].name)
+	remote.setup((marble.get_node("Mesh") as MeshInstance3D).mesh, Net.color_of(id), Net.players[id].name, Net.skin_of(id))
 	add_child(remote)
 	_remotes[id] = remote
 

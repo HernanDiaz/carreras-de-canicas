@@ -28,6 +28,7 @@ func _ready() -> void:
 	_check_rumble()
 	_check_beacon()
 	_check_net_state()
+	_check_skins()
 	_check_unknown_level()
 	_check_service_ids()
 	await _check_respawn_protection()
@@ -134,6 +135,7 @@ func _check_menu_fits() -> void:
 					GameState.best_times[i] = 123.4
 			menu._fill_level_grid()
 			menu._fill_ranking_grid()
+			menu._fill_skin_grid()
 			# Con más de 9 niveles salen flechas y puntos de página: también tienen que caber.
 			for pager: Dictionary in menu._pagers:
 				for node: Control in [pager.prev, pager.next, pager.dots]:
@@ -403,6 +405,44 @@ func _check_net_state() -> void:
 			[Vector3.ZERO, Vector3.ZERO, Quaternion(0, 0, 0, 0)], [Vector3.ZERO, Vector3.ZERO, Quaternion(NAN, 0, 0, 1)]]:
 		if Net.state_ok(bad[0], bad[1], bad[2]):
 			_failures.append("red: estado raro aceptado %s" % [bad])
+
+
+## Acabados de canica: se abren en orden con las estrellas, todos dan material, uno bloqueado
+## no se usa aunque esté elegido, y en red un jugador sin acabado (versión vieja) sale clásico.
+func _check_skins() -> void:
+	var last := -1
+	for i in Skins.count():
+		var info: Dictionary = Skins.LIST[i]
+		if info.stars <= last or info.stars > GameState.LEVELS.size() * 3 or (i == 0 and info.stars != 0):
+			_failures.append("canicas: %s pide %d estrellas" % [info.name, info.stars])
+		last = info.stars
+		if tr(info.name) == info.name:
+			_failures.append("canicas: falta la traducción de %s" % info.name)
+		for color: Color in [Skins.solo_color(i), Net.COLORS[1]]:
+			var mat := Skins.material(i, color, StandardMaterial3D.new())
+			if mat == null or (i in [Skins.STRIPES, Skins.DOTS] and mat.albedo_texture == null):
+				_failures.append("canicas: %s sin material" % info.name)
+	var between := Skins.unlocked_between(Skins.stars_needed(1) - 1, Skins.stars_needed(2))
+	if between != [1, 2] or not Skins.unlocked_between(0, 0).is_empty():
+		_failures.append("canicas: se abren %s" % [between])
+	var saved := [GameState.best_times.duplicate(), GameState.skin]
+	GameState.best_times = {}
+	GameState.skin = Skins.count() - 1
+	if GameState.current_skin() != Skins.CLASSIC:
+		_failures.append("canicas: se usa una bloqueada sin estrellas")
+	for i in GameState.LEVELS.size():
+		GameState.best_times[i] = 1.0
+	if GameState.current_skin() != Skins.count() - 1:
+		_failures.append("canicas: con todas las estrellas no se usa la elegida")
+	GameState.best_times = saved[0]
+	GameState.skin = saved[1]
+	var saved_players: Dictionary = Net.players
+	Net.players = {5: {name = "viejo", slot = 1}, 6: {name = "raro", slot = 2, skin = 99},
+		7: {name = "texto", slot = 3, skin = "x"}, 8: {name = "bien", slot = 0, skin = Skins.METAL}}
+	var skins := [Net.skin_of(5), Net.skin_of(6), Net.skin_of(7), Net.skin_of(8), Net.skin_of(42)]
+	if skins != [0, 0, 0, Skins.METAL, 0]:
+		_failures.append("canicas en red: %s" % [skins])
+	Net.players = saved_players
 
 
 ## Anfitrión con una versión con más niveles: no se carga un nivel que no existe; se sale
@@ -684,7 +724,7 @@ func _check_bad_options() -> void:
 	var gs := GameState
 	var fields := ["unlocked", "best_times", "achievements", "resets", "review_stage", "tilt_degrees",
 		"tilt_custom", "invert_x", "invert_y", "show_debug", "show_ghost", "music_on", "sound_on",
-		"vibration_on", "player_name", "language", "last_ip", "levels_seen", "camera_shake"]
+		"vibration_on", "player_name", "language", "last_ip", "levels_seen", "camera_shake", "skin"]
 	var saved := {}
 	for f in fields:
 		var v: Variant = gs.get(f)
@@ -698,12 +738,13 @@ func _check_bad_options() -> void:
 	cfg.set_value("opciones", "musica", "no")
 	cfg.set_value("opciones", "nombre", 42)
 	cfg.set_value("opciones", "idioma", "klingon")
+	cfg.set_value("opciones", "canica", 99)
 	cfg.set_value("opciones", "invertir_x", true)
 	cfg.set_value("opciones", "ultima_ip", "999.1.2.3")
 	gs._apply_config(cfg)
 	# Sin "niveles_vistos" (partida de antes de la marca de nuevo) cuenta como 9 niveles vistos.
-	var got := [gs.unlocked, gs.achievements, gs.tilt_degrees, gs.music_on, gs.player_name, gs.language, gs.invert_x, gs.last_ip, gs.levels_seen]
-	var want := [1, ["first_win"], 35.0, true, "Ana", "", true, "", GameState.LEVELS_BEFORE_SEEN]
+	var got := [gs.unlocked, gs.achievements, gs.tilt_degrees, gs.music_on, gs.player_name, gs.language, gs.invert_x, gs.last_ip, gs.levels_seen, gs.skin]
+	var want := [1, ["first_win"], 35.0, true, "Ana", "", true, "", GameState.LEVELS_BEFORE_SEEN, 0]
 	cfg.set_value("opciones", "ultima_ip", "192.168.1.20")
 	gs._apply_config(cfg)
 	if gs.last_ip != "192.168.1.20":
