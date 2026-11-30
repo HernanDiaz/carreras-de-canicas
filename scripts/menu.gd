@@ -604,10 +604,17 @@ func _build_options() -> Control:
 	box.add_child(tilt_label)
 	box.add_child(tilt_row)
 
-	box.add_child(_check(tr("OPT_INVERT_X"), GameState.invert_x,
-		func(on: bool) -> void: GameState.invert_x = on))
-	box.add_child(_check(tr("OPT_INVERT_Y"), GameState.invert_y,
-		func(on: bool) -> void: GameState.invert_y = on))
+	box.add_child(_check(tr("OPT_TOUCH"), GameState.touch_stick,
+		func(on: bool) -> void: GameState.touch_stick = on))
+	# Los dos ejes en una fila para que quepa también el joystick táctil.
+	var invert_row := HBoxContainer.new()
+	invert_row.add_theme_constant_override("separation", 16)
+	invert_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	invert_row.add_child(_check(tr("OPT_INVERT_X"), GameState.invert_x,
+		func(on: bool) -> void: GameState.invert_x = on, 272.0))
+	invert_row.add_child(_check(tr("OPT_INVERT_Y"), GameState.invert_y,
+		func(on: bool) -> void: GameState.invert_y = on, 272.0))
+	box.add_child(invert_row)
 	box.add_child(_check(tr("OPT_GHOST"), GameState.show_ghost,
 		func(on: bool) -> void: GameState.show_ghost = on))
 	box.add_child(_check(tr("OPT_SENSOR"), GameState.show_debug,

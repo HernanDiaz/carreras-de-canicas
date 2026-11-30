@@ -40,6 +40,8 @@ const RESPAWN_PROTECTION := 1.5
 var camera: Camera3D
 ## Sustituye al sensor en el PC (arrastrar con el ratón).
 var tilt_simulator: TiltSimulator
+## Joystick táctil (opción): si está, manda él y no se lee el sensor.
+var touch_stick: TouchStick
 var controls_enabled := false
 
 var _neutral := Vector3.ZERO
@@ -369,6 +371,8 @@ func _read_input() -> Vector2:
 		keys = _wasd()
 	if keys != Vector2.ZERO:
 		return keys
+	if touch_stick != null:
+		return shape_tilt(touch_stick.vector, STICK_DEAD_ZONE, response_exponent)
 
 	var sensor := _read_sensor()
 	if sensor == Vector3.ZERO:

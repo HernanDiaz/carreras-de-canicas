@@ -60,6 +60,8 @@ var skin := 0
 var tilt_degrees := 20.0
 ## false = la inclinación máxima se elige sola según el tamaño de pantalla.
 var tilt_custom := false
+## Joystick táctil en vez de inclinar el móvil.
+var touch_stick := false
 var invert_x := false
 var invert_y := false
 var show_debug := false
@@ -321,6 +323,7 @@ func save_data() -> void:
 	cfg.set_value("opciones", "inclinacion", tilt_degrees)
 	cfg.set_value("opciones", "inclinacion_elegida", tilt_custom)
 	cfg.set_value("opciones", "invertir_x", invert_x)
+	cfg.set_value("opciones", "joystick", touch_stick)
 	cfg.set_value("opciones", "invertir_y", invert_y)
 	cfg.set_value("opciones", "datos_sensor", show_debug)
 	cfg.set_value("opciones", "fantasma", show_ghost)
@@ -357,6 +360,7 @@ func _apply_config(cfg: ConfigFile) -> void:
 	tilt_degrees = clampf(_value(cfg, "opciones", "inclinacion", tilt_degrees), 10.0, 35.0)
 	tilt_custom = _value(cfg, "opciones", "inclinacion_elegida", false)
 	invert_x = _value(cfg, "opciones", "invertir_x", invert_x)
+	touch_stick = _value(cfg, "opciones", "joystick", touch_stick)
 	invert_y = _value(cfg, "opciones", "invertir_y", invert_y)
 	show_debug = _value(cfg, "opciones", "datos_sensor", show_debug)
 	show_ghost = _value(cfg, "opciones", "fantasma", show_ghost)

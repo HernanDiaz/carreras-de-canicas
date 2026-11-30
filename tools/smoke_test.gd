@@ -29,6 +29,7 @@ func _ready() -> void:
 	_check_beacon()
 	_check_net_state()
 	_check_skins()
+	_check_touch_stick()
 	_check_unknown_level()
 	_check_service_ids()
 	await _check_respawn_protection()
@@ -407,6 +408,47 @@ func _check_net_state() -> void:
 			_failures.append("red: estado raro aceptado %s" % [bad])
 
 
+## Joystick táctil: arrastrar da la dirección (arriba = hacia delante), se limita al radio,
+## solo cuenta el primer dedo y al soltar (o al ocultarse con la pausa) vuelve a cero.
+func _check_touch_stick() -> void:
+	var stick := TouchStick.new()
+	stick.size = Vector2(1000, 600)
+	var touch := func(index: int, pos: Vector2, pressed: bool) -> void:
+		var e := InputEventScreenTouch.new()
+		e.index = index
+		e.position = pos
+		e.pressed = pressed
+		stick._gui_input(e)
+	var drag := func(index: int, pos: Vector2) -> void:
+		var e := InputEventScreenDrag.new()
+		e.index = index
+		e.position = pos
+		stick._gui_input(e)
+	touch.call(0, Vector2(300, 300), true)
+	drag.call(0, Vector2(300 + TouchStick.RADIUS / 2.0, 300))
+	if not stick.vector.is_equal_approx(Vector2(0.5, 0)):
+		_failures.append("joystick: a la derecha da %s" % stick.vector)
+	drag.call(0, Vector2(300, 300 - TouchStick.RADIUS * 3.0))
+	if not stick.vector.is_equal_approx(Vector2(0, 1)):
+		_failures.append("joystick: hacia arriba (fuera del radio) da %s" % stick.vector)
+	touch.call(1, Vector2(900, 500), true)
+	drag.call(1, Vector2(100, 500))
+	if not stick.vector.is_equal_approx(Vector2(0, 1)):
+		_failures.append("joystick: un segundo dedo lo mueve (%s)" % stick.vector)
+	touch.call(1, Vector2(100, 500), false)
+	if not stick.is_held():
+		_failures.append("joystick: soltar el segundo dedo suelta el primero")
+	touch.call(0, Vector2(300, 100), false)
+	if stick.is_held() or stick.vector != Vector2.ZERO:
+		_failures.append("joystick: al soltar no vuelve a cero")
+	touch.call(0, Vector2(300, 300), true)
+	drag.call(0, Vector2(400, 300))
+	stick._notification(Control.NOTIFICATION_VISIBILITY_CHANGED)
+	if stick.vector != Vector2.ZERO:
+		_failures.append("joystick: al pausar sigue empujando")
+	stick.free()
+
+
 ## Acabados de canica: se abren en orden con las estrellas, todos dan material, uno bloqueado
 ## no se usa aunque esté elegido, y en red un jugador sin acabado (versión vieja) sale clásico.
 func _check_skins() -> void:
@@ -724,7 +766,7 @@ func _check_bad_options() -> void:
 	var gs := GameState
 	var fields := ["unlocked", "best_times", "achievements", "resets", "review_stage", "tilt_degrees",
 		"tilt_custom", "invert_x", "invert_y", "show_debug", "show_ghost", "music_on", "sound_on",
-		"vibration_on", "player_name", "language", "last_ip", "levels_seen", "camera_shake", "skin"]
+		"vibration_on", "player_name", "language", "last_ip", "levels_seen", "camera_shake", "skin", "touch_stick"]
 	var saved := {}
 	for f in fields:
 		var v: Variant = gs.get(f)

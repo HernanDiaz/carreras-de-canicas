@@ -36,6 +36,7 @@ scripts/game_services.gd   Autoload: clasificaciones y logros de Game Center y P
 scripts/audio.gd           Autoload: efectos, música y vibración
 sounds/                    Sonidos y músicas (generados con tools/make_sounds.py)
 scripts/tilt_simulator.gd  Simula la inclinación con el ratón en el PC
+scripts/touch_stick.gd     Joystick táctil flotante (opción en lugar de inclinar el móvil)
 shaders/track.gdshader     Material de las piezas (damero, flechas, franjas, bordes)
 levels/level_01.gd ...     Un script por nivel
 ```

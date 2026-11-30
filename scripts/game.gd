@@ -37,6 +37,8 @@ var _announced := {}
 var _race_finished := false
 ## Modo espectador (ya has terminado y otros siguen corriendo)
 var _spectating := false
+## Joystick en pantalla (opción "Joystick táctil"); null si se juega inclinando.
+var _touch_stick: TouchStick
 var _watch_id := 0
 var _spectator_hud: Array[Control] = []
 var _watch_label: Label
@@ -105,6 +107,12 @@ func _ready() -> void:
 
 	marble.camera = camera
 	marble.tilt_simulator = tilt_simulator
+	if GameState.touch_stick:
+		# Detrás de los botones del HUD (se añade justo después del simulador del ratón).
+		_touch_stick = TouchStick.new()
+		tilt_simulator.add_sibling(_touch_stick)
+		tilt_simulator.process_mode = Node.PROCESS_MODE_DISABLED
+		marble.touch_stick = _touch_stick
 	marble.max_tilt_degrees = GameState.tilt_degrees
 	marble.invert_x = GameState.invert_x
 	marble.invert_y = GameState.invert_y
@@ -146,7 +154,9 @@ func _process(delta: float) -> void:
 	_environment.fog_height = lerpf(_environment.fog_height, fog_target, 1.0 - exp(-2.0 * delta))
 	# Recalibrar solo sirve con sensor de inclinación: en el PC (ratón, teclado) no sale.
 	if not _spectating:
-		calibrate_button.visible = tilt_simulator.has_real_sensor()
+		calibrate_button.visible = tilt_simulator.has_real_sensor() and _touch_stick == null
+	if _touch_stick != null:
+		_touch_stick.visible = not _spectating and not _race_finished and _overlay == null
 	match state:
 		State.WAITING:
 			_show_message(tr("WAITING_OTHERS"), 0.2)
@@ -262,6 +272,8 @@ func _start_hint() -> String:
 		return ""
 	var index := GameState.current_level
 	if index == 0:
+		if _touch_stick != null:
+			return "\n" + tr("TOUCH_HINT") if not GameState.best_times.has(0) else ""
 		if not tilt_simulator.has_real_sensor():
 			return "\n" + tr("MOUSE_HINT")
 		if not GameState.best_times.has(0):
