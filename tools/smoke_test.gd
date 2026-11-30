@@ -9,6 +9,8 @@ const GAME_SCENE := preload("res://scenes/game.tscn")
 const FRAMES_AFTER_GO := 90
 
 var _failures: Array[String] = []
+## Nivel 11 que recorre el piloto (los pistones van con su reloj).
+var _loop_level: Level
 
 
 func _ready() -> void:
@@ -596,10 +598,11 @@ func _steer_banked_curve(p: Vector3, v: Vector3) -> Vector2:
 	return Vector2(push.x, -push.z).limit_length(1.0)
 
 
-## Nivel 11 (Looping) a ciegas, tramo a tramo: hacia delante se baja por el tobogán, se da
-## la vuelta al looping y se salta el vacío; a la derecha se entra en el embudo y se cae por
-## el agujero; y hacia delante, los dos saltos hasta la meta. El looping también tiene que
-## salir sin empujar en la bajada (solo con el acelerador), si no sería demasiado exigente.
+## Nivel 11 (Looping) a ciegas, tramo a tramo: hacia delante se baja por el tobogán, se pasan
+## los dos loopings y se salta el vacío; a la derecha se entra en el embudo y se cae por el
+## agujero al tobogán que lleva al cruce; de ahí, el sacacorchos (o el atajo del pilar); la
+## subida con barriles, el puente con pistones y los dos saltos hasta la meta. Los loopings
+## también tienen que salir sin empujar en la bajada (solo con los aceleradores).
 func _check_loop_routes() -> void:
 	var level: Level = load("res://levels/level_11.gd").new()
 	var marble: Marble = load("res://scenes/marble.tscn").instantiate()
@@ -611,19 +614,29 @@ func _check_loop_routes() -> void:
 	add_child(marble)
 	marble.camera = camera
 	marble.release()
+	_loop_level = level
 	var goal := level.goal_center
-	var after_loop := func(p: Vector3) -> bool: return p.z < -56.0 and absf(p.x - 3.3) < 4.5 and absf(p.y + 13.5) < 0.15
+	var on_floor := func(p: Vector3, y: float) -> bool: return absf(p.y - y - 0.5) < 0.15
+	var after_loops := func(p: Vector3) -> bool: return p.z < -66.0 and absf(p.x - 6.9) < 4.5 and on_floor.call(p, -15.0)
+	var past_loops := func(p: Vector3) -> bool: return p.x > 6.0 and p.z < -47.0 and p.y < -10.0
+	var at_meet := func(p: Vector3) -> bool: return p.z < -106.0 and p.x > 28.5 and p.x < 40.0 and on_floor.call(p, -38.4)
 	# [nombre, salida, piloto, segundos, comprobación, cuenta para el tiempo]
 	var routes := [
-		["looping sin empujar", level.spawn_point, _steer_loop_idle, 14.0, after_loop, false],
-		["bajada y looping", level.spawn_point, _steer_loop_descent, 14.0, after_loop],
-		["embudo", Vector3(3.3, -13, -60), _steer_loop_funnel, 20.0,
-			func(p: Vector3) -> bool: return p.y < -23.9 and p.z < -68.0 and absf(p.x - 18.6) < 2.5],
-		["saltos", Vector3(18.6, -22.9, -66), _steer_loop_jumps, 14.0,
-			func(p: Vector3) -> bool: return Vector2(p.x - goal.x, p.z - goal.z).length() < 3.5 and absf(p.y - goal.y - 0.5) < 0.15],
+		["loopings sin empujar", level.spawn_point, _steer_loop_idle, 16.0, past_loops, false],
+		["bajada y loopings", level.spawn_point, _steer_loop_descent, 16.0, after_loops],
+		["embudo", Vector3(6.9, -14.5, -70), _steer_loop_funnel, 20.0,
+			func(p: Vector3) -> bool: return p.y < -24.9 and p.z < -78.0 and absf(p.x - 22.3) < 2.5],
+		["tobogán y sacacorchos", Vector3(22.3, -23.9, -77), _steer_loop_screw, 20.0, at_meet],
+		["atajo del pilar", Vector3(22.3, -28.9, -96), _steer_loop_shortcut, 10.0, at_meet, false],
+		["barriles y pistones", Vector3(34.3, -37.9, -110.5), _steer_loop_obstacles, 24.0,
+			func(p: Vector3) -> bool: return p.z < -156.0 and absf(p.x - 34.3) < 1.5 and p.y > -42.0],
+		["saltos", Vector3(34.3, -39.9, -155), _steer_loop_jumps, 14.0,
+			func(p: Vector3) -> bool: return Vector2(p.x - goal.x, p.z - goal.z).length() < 3.5 and on_floor.call(p, goal.y)],
 	]
 	var run_time := 0.0
 	for route in routes:
+		# Mismo reloj en cada tramo (barriles y pistones): el resultado no depende de lo anterior.
+		level._time = 0.0
 		marble.respawn(route[1])
 		await get_tree().physics_frame
 		var reached := false
@@ -665,30 +678,79 @@ func _steer_towards(p: Vector3, v: Vector3, x_line: float, dir: Vector3, speed: 
 	return Vector2(push.x, -push.z).limit_length(1.0)
 
 
-## Bajada y looping: hacia delante por el tobogán y, dentro del rizo, sin tocar nada.
-func _steer_loop_descent(p: Vector3, v: Vector3) -> Vector2:
-	if p.z < -35.5 and p.z > -40.0 and p.y > -9.6:
-		return Vector2.ZERO
-	return _steer_towards(p, v, 3.3 if p.x > 1.8 else 0.0, Vector3.FORWARD, 15.0)
-
-
 ## Sin empujar en la bajada: solo hacia delante para salir de la plataforma y luego nada.
 func _steer_loop_idle(p: Vector3, v: Vector3) -> Vector2:
 	return _steer_towards(p, v, 0.0, Vector3.FORWARD, 6.0) if p.z > -12.0 else Vector2.ZERO
 
 
-## Embudo: a la derecha hasta entrar y luego un poco hacia el centro para ir bajando.
+## Bajada y loopings: hacia delante a tope por el tobogán y, dentro de los rizos, sin tocar nada.
+func _steer_loop_descent(p: Vector3, v: Vector3) -> Vector2:
+	if (p.z < -35.5 and p.z > -40.0 and p.y > -9.6) or (p.z < -45.5 and p.z > -50.5 and p.y > -10.6):
+		return Vector2.ZERO
+	var x_line := 6.9 if p.x > 5.3 else (3.3 if p.x > 1.8 else 0.0)
+	return _steer_towards(p, v, x_line, Vector3.FORWARD, 15.0)
+
+
+## Embudo: a la derecha hasta saltar dentro, un poco hacia el centro para ir bajando y, al caer
+## por el agujero, hacia delante.
 func _steer_loop_funnel(p: Vector3, v: Vector3) -> Vector2:
-	if p.x < 14.3 and p.y > -15.8:
-		return _steer_towards(p, v, 0.0, Vector3.RIGHT, 7.0, -60.0)
-	if p.y < -21.0:
+	if p.x < 17.6 and p.y > -16.8:
+		return _steer_towards(p, v, 0.0, Vector3.RIGHT, 7.0, -70.0)
+	if p.y < -22.0:
 		return Vector2(0, 1)
-	var to_center := Vector3(18.6 - p.x, 0.0, -65.0 - p.z).normalized() * 0.6
+	var to_center := Vector3(22.3 - p.x, 0.0, -75.0 - p.z).normalized() * 0.6
 	return Vector2(to_center.x, -to_center.z)
 
 
+## Tobogán hasta el cruce y, a la derecha, el sacacorchos: dentro de la hélice (eje en
+## (31.3, -101), radio 5) va a unos 5,5 m/s pegado al centro de la pista.
+func _steer_loop_screw(p: Vector3, v: Vector3) -> Vector2:
+	if p.z > -92.5:
+		return _steer_towards(p, v, 22.3, Vector3.FORWARD, 7.0)
+	if p.x < 31.0 and p.y > -29.6:
+		return _steer_towards(p, v, 0.0, Vector3.RIGHT, 6.5, -96.0)
+	var rel := Vector3(p.x - 31.3, 0.0, p.z + 101.0)
+	if p.y > -38.2 and rel.length() > 2.5 and rel.length() < 8.0:
+		var angle := atan2(rel.x, rel.z)
+		var want := Vector3(cos(angle), 0.0, -sin(angle)) * 6.5 + rel.normalized() * (5.0 - rel.length()) * 1.5
+		var push := (want - Vector3(v.x, 0.0, v.z)) * 0.5
+		return Vector2(push.x, -push.z).limit_length(1.0)
+	return _steer_towards(p, v, 36.3, Vector3.FORWARD, 4.0)
+
+
+## Atajo: al trampolín del oeste del cruce y, en el aire o en el pilar, nada (salta solo).
+func _steer_loop_shortcut(p: Vector3, v: Vector3) -> Vector2:
+	if p.y < -28.8 and p.y > -29.6 and p.z > -99.5:
+		return _steer_towards(p, v, 18.3, Vector3.FORWARD, 3.0)
+	return Vector2.ZERO
+
+
+## Barriles y pistones: en la subida va por el carril sin barril cerca (los barriles salen
+## cada 2 s alternando carril y bajan 12,4 m en 2,4 s) y, antes del puente, espera parada a que
+## se recoja el primer pistón (los tres van en ola verde).
+func _steer_loop_obstacles(p: Vector3, v: Vector3) -> Vector2:
+	var t := _loop_level._time
+	if p.z < -137.5 and p.z > -141.5:
+		var cycle := fposmod(t / 2.6, 1.0)
+		if (cycle < 0.62 or cycle > 0.8) and p.z > -140.0:
+			return _steer_towards(p, v, 34.3, Vector3.FORWARD, 0.0, -139.5)
+	var x_line := 34.3
+	if p.z > -137.0 and p.z < -118.0:
+		var climbed := clampf(-124.5 - p.z, 0.0, 12.0)
+		var lanes := [35.5, 33.1]
+		var danger := [false, false]
+		for lane in 2:
+			var u := fposmod(t - lane * 2.0, 4.0)
+			if u < 2.4:
+				var gap := (12.0 - 5.2 * u) - climbed
+				danger[lane] = gap > -0.8 and gap < 7.0
+		var current := 0 if p.x > 34.3 else 1
+		x_line = lanes[current] if not danger[current] or danger[1 - current] else lanes[1 - current]
+	return _steer_towards(p, v, x_line, Vector3.FORWARD, 6.5)
+
+
 func _steer_loop_jumps(p: Vector3, v: Vector3) -> Vector2:
-	return _steer_towards(p, v, 18.6, Vector3.FORWARD, 9.0)
+	return _steer_towards(p, v, 34.3, Vector3.FORWARD, 9.0)
 
 
 ## Nivel 10 (Montaña rusa) recorrido a ciegas, tramo a tramo: inclinando hacia delante se baja

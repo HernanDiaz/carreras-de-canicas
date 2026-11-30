@@ -27,8 +27,8 @@ const LEVELS := [
 	{name = "LEVEL_9", script = "res://levels/level_09.gd", time = 140.0, stars = [52.0, 85.0], tip = "LEVEL_9_TIP"},
 	# Tiempos provisionales: hay que ajustarlos jugándolo en el móvil.
 	{name = "LEVEL_10", script = "res://levels/level_10.gd", time = 100.0, stars = [45.0, 65.0], tip = "LEVEL_10_TIP"},
-	# Tiempos provisionales (piloto de la prueba: 24 s): hay que ajustarlos jugándolo en el móvil.
-	{name = "LEVEL_11", script = "res://levels/level_11.gd", time = 90.0, stars = [35.0, 50.0], tip = "LEVEL_11_TIP"},
+	# Tiempos provisionales (piloto de la prueba: 50 s, esperando a los pistones): hay que ajustarlos jugándolo en el móvil.
+	{name = "LEVEL_11", script = "res://levels/level_11.gd", time = 120.0, stars = [55.0, 75.0], tip = "LEVEL_11_TIP"},
 ]
 
 ## Idiomas disponibles (columnas de locale/translations.csv). "" = el del sistema.
