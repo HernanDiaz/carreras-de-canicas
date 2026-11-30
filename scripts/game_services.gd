@@ -29,8 +29,9 @@ const ACHIEVEMENTS := {
 	all_stars = {android = "CgkI69erkqoTEAIQEg"},      # Consigue todas las estrellas
 }
 
-## Pedir la valoración de la tienda al superar por primera vez este número de niveles.
-const REVIEW_AFTER_LEVELS := [3, 9]
+## Pedir la valoración de la tienda al superar por primera vez este número de niveles; la
+## segunda vez, al terminarlos todos (ver review_thresholds).
+const REVIEW_AFTER_LEVELS := 3
 ## Nombre del guardado en la nube (Juegos guardados de Play Juegos / clave de iCloud).
 const CLOUD_NAME := "progreso"
 
@@ -196,7 +197,7 @@ func _submit_saved_progress() -> void:
 ## La ventana es la del sistema y es él quien decide si se muestra (tiene un límite de veces).
 func maybe_request_review() -> void:
 	var stage := 0
-	for levels: int in REVIEW_AFTER_LEVELS:
+	for levels: int in review_thresholds():
 		if GameState.best_times.size() >= levels:
 			stage += 1
 	if stage <= GameState.review_stage:
@@ -204,6 +205,11 @@ func maybe_request_review() -> void:
 	GameState.review_stage = stage
 	GameState.save_data()
 	request_review()
+
+
+## Niveles superados con los que se pide la valoración: unos pocos y todos los que haya.
+func review_thresholds() -> Array[int]:
+	return [REVIEW_AFTER_LEVELS, GameState.LEVELS.size()]
 
 
 func request_review() -> void:

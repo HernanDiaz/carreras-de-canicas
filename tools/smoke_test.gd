@@ -432,6 +432,9 @@ func _check_service_ids() -> void:
 		if ids.size() > GameState.LEVELS.size() or unique.size() != ids.size() or unique.has(""):
 			_failures.append("clasificaciones: %d identificadores (%d distintos) para %d niveles"
 				% [ids.size(), unique.size(), GameState.LEVELS.size()])
+	var review_at := GameServices.review_thresholds()
+	if review_at.back() != GameState.LEVELS.size() or review_at.front() >= review_at.back():
+		_failures.append("valoración: se pide con %s niveles de %d" % [review_at, GameState.LEVELS.size()])
 	if GameServices.IOS_IDS.size() != GameServices.ANDROID_IDS.size():
 		_failures.append("clasificaciones: %d en iOS y %d en Android" % [GameServices.IOS_IDS.size(), GameServices.ANDROID_IDS.size()])
 	for i in GameState.LEVELS.size():

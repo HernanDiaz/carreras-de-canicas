@@ -45,7 +45,7 @@ var achievements: Array[String] = []
 var resets := 0
 ## false en las pruebas automáticas (tools/smoke_test.gd): no se escribe nada en disco.
 var persist := true
-## Hasta qué punto de REVIEW_AFTER_LEVELS se ha pedido ya la valoración.
+## Hasta qué punto de GameServices.review_thresholds() se ha pedido ya la valoración.
 var review_stage := 0
 ## Cuántos niveles había la última vez que se abrió Elegir nivel: los de después salen con
 ## la marca "¡Nuevo!" (cuando una actualización añade niveles). Instalación nueva: ninguno.
