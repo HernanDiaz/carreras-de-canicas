@@ -21,3 +21,7 @@ export_credentials.cfg
 
 # Documentos personales (facturas, etc.): nunca al repositorio
 /*.pdf
+
+# Claves de la API de App Store Connect y otros secretos: nunca al repositorio
+/.secrets/
+*.p8
