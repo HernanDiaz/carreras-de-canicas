@@ -7,13 +7,15 @@ extends Node
 ## Identificadores en App Store Connect (los elegimos nosotros).
 const IOS_IDS := [
 	"level_1_time", "level_2_time", "level_3_time", "level_4_time", "level_5_time",
-	"level_6_time", "level_7_time", "level_8_time", "level_9_time",
+	"level_6_time", "level_7_time", "level_8_time", "level_9_time", "level_10_time",
+	"level_11_time",
 ]
 ## Identificadores que genera Play Console al crear cada clasificación.
 const ANDROID_IDS := [
 	"CgkI69erkqoTEAIQAA", "CgkI69erkqoTEAIQAQ", "CgkI69erkqoTEAIQAg",
 	"CgkI69erkqoTEAIQAw", "CgkI69erkqoTEAIQBA", "CgkI69erkqoTEAIQBQ",
 	"CgkI69erkqoTEAIQBg", "CgkI69erkqoTEAIQBw", "CgkI69erkqoTEAIQCA",
+	"CgkI69erkqoTEAIQEw", "CgkI69erkqoTEAIQFA",
 ]
 
 ## Logros. La clave es también su identificador en App Store Connect; `android` es el que
@@ -22,7 +24,7 @@ const ACHIEVEMENTS := {
 	first_goal = {android = "CgkI69erkqoTEAIQDQ"},     # Supera tu primer nivel
 	three_stars = {android = "CgkI69erkqoTEAIQDA"},    # Consigue 3 estrellas en un nivel
 	beat_ghost = {android = "CgkI69erkqoTEAIQDw"},     # Mejora un récord tuyo (bate a tu fantasma)
-	steady_hand = {android = "CgkI69erkqoTEAIQCw"},    # Supera un nivel del 5 al 9 sin caerte
+	steady_hand = {android = "CgkI69erkqoTEAIQCw"},    # Supera un nivel a partir del 5 sin caerte
 	close_call = {android = "CgkI69erkqoTEAIQDg"},     # Llega a la meta con menos de 3 segundos de margen
 	wifi_win = {android = "CgkI69erkqoTEAIQEA"},       # Gana una carrera Wi-Fi
 	all_levels = {android = "CgkI69erkqoTEAIQEQ"},     # Supera todos los niveles
