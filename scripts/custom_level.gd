@@ -23,10 +23,21 @@ const BANK_RADIUS := 6.0
 ## Velocidad que da el salto (hacia delante y hacia arriba): cruza una casilla de vacío.
 const JUMP_FORWARD := 6.0
 const JUMP_UP := 6.0
+## Lo que baja la espiral y el tobogán, y lo que baja el embudo hasta el tobogán de debajo.
+const SPIRAL_DROP := 3.0
+const FUNNEL_DROP := 6.0
+## Lo que sube la catapulta y la torre (con su ascensor).
+const CATAPULT_RISE := 2.0
+const TOWER_RISE := 4.0
+## Radio del looping y de la espiral.
+const LOOP_RADIUS := 2.3
+## Empujón del acelerador que va antes del looping.
+const LOOP_BOOST := 8.0
 const SAVE_PATH := "user://circuitos.json"
 
 ## Cómo es cada pieza: `len` casillas de largo, `turn` (-1 izquierda, 1 derecha), `rise` lo que
-## sube (negativo si baja), `wide` si ocupa también la columna de al lado (curva peraltada),
+## sube (negativo si baja), `wide` si ocupa también la columna de al lado (la de la curva o, si no
+## gira, la de la derecha), `shift` las columnas que se desplaza a la derecha al salir y
 ## `low`/`high` lo que sobresale por debajo/encima del suelo.
 const INFO := {
 	"straight": {}, "left": {turn = -1}, "right": {turn = 1},
@@ -36,12 +47,20 @@ const INFO := {
 	"bank_right": {len = 2, turn = 1, wide = true, low = 1.0, high = 1.0},
 	"conveyor": {}, "crumble": {}, "trapdoor": {}, "seesaw": {low = 0.8, high = 0.8}, "turntable": {},
 	"moving": {len = 2}, "jump": {len = 2, high = 2.5}, "barrels": {len = 2, rise = 2.0 * RISE, high = 1.2},
+	"loop": {len = 2, wide = true, shift = 1, high = 2.0 * LOOP_RADIUS + 1.0},
+	"spiral": {len = 2, wide = true, rise = -SPIRAL_DROP, high = 1.0},
+	"chute": {len = 2, wide = true, shift = 1, rise = -SPIRAL_DROP, high = 1.0},
+	"funnel": {len = 2, wide = true, shift = 1, rise = -FUNNEL_DROP, high = 0.5},
+	"catapult": {len = 3, rise = CATAPULT_RISE, high = 3.5},
+	"tower": {len = 2, rise = TOWER_RISE, high = 0.6},
 }
 ## Piezas de pista, por pestañas del editor (el orden es el de los botones).
 const TRACK_PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "valley", "bank_left", "bank_right"]
 const TRAP_PIECES := ["conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving", "jump", "barrels"]
+const BIG_PIECES := ["loop", "spiral", "chute", "funnel", "catapult", "tower"]
 const PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "valley", "bank_left", "bank_right",
-	"conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving", "jump", "barrels"]
+	"conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving", "jump", "barrels",
+	"loop", "spiral", "chute", "funnel", "catapult", "tower"]
 
 ## Piezas planas de una casilla donde cabe casi todo.
 const _FLAT := ["straight", "left", "right", "ice", "conveyor"]
@@ -120,11 +139,14 @@ static func layout(pieces: Array) -> Dictionary:
 		var cells: Array[Vector3] = []
 		var exit: Vector3
 		if info.get("wide", false):
-			var toward: Vector3 = DIRS[out_dir]
+			var toward: Vector3 = DIRS[out_dir] if turn != 0 else side
 			for f in [2.0, 6.0]:
 				for l in [0.0, 4.0]:
 					cells.append(entry + forward * f + toward * l)
-			exit = entry + forward * BANK_RADIUS + toward * BANK_RADIUS
+			if turn != 0:
+				exit = entry + forward * BANK_RADIUS + toward * BANK_RADIUS
+			else:
+				exit = entry + forward * (TILE * length) + side * (TILE * info.get("shift", 0))
 		elif turn != 0:
 			cells.append(entry + forward * (TILE / 2.0))
 			exit = cells[0] + DIRS[out_dir] * (TILE / 2.0)
@@ -233,7 +255,89 @@ func _build_tile(tile: Dictionary, index: int) -> void:
 		"barrels":
 			add_ramp(entry, exit, TILE, S_RAMP, THICKNESS)
 			add_barrels(exit, entry, TILE, 3.0, 2.6, 0.3 * index, true, 2)
+		"loop":
+			# Hace falta velocidad para llegar arriba: un acelerador antes del rizo.
+			add_loop(entry, forward, LOOP_RADIUS, 2.8, TILE, TILE, 0.9)
+			add_boost(entry + forward * 1.6 + Vector3.UP * 0.02, forward, LOOP_BOOST, Vector2(2.4, 2.0))
+		"spiral":
+			add_spiral(entry, forward, LOOP_RADIUS, 1.0, SPIRAL_DROP, true, TILE, 2.8)
+		"chute":
+			add_chute(PackedVector3Array(chute_points(tile)), 2.8, 1.0)
+		"funnel":
+			_add_funnel(tile)
+		"catapult":
+			var landing: Vector3 = cells[2]
+			landing.y = tile.y_out
+			for c: Vector3 in [cells[0], landing]:
+				add_platform(c, square)
+				_add_rail(c, (tile.dir + 1) % 4)
+				_add_rail(c, (tile.dir + 3) % 4)
+			add_catapult(cells[0], landing, 1.3, TILE - 0.4)
+		"tower":
+			_add_tower(tile, index)
 	_add_obstacle(tile, index)
+
+
+## Línea del tobogán (centro del suelo): baja haciendo una S hasta la columna de la derecha.
+static func chute_points(tile: Dictionary) -> Array[Vector3]:
+	var forward: Vector3 = DIRS[tile.dir]
+	var points: Array[Vector3] = []
+	var steps := 24
+	for i in steps + 1:
+		var t := float(i) / steps
+		points.append(tile.entry + forward * (2.0 * TILE * t) + tile.side * (TILE * smoothstep(0.0, 1.0, t))
+			+ Vector3.DOWN * (SPIRAL_DROP * t))
+	return points
+
+
+## Centro del embudo (a la altura de la entrada) y línea del tobogán de debajo, al que cae la canica.
+static func funnel_center(tile: Dictionary) -> Vector3:
+	return tile.entry + DIRS[tile.dir] * TILE + tile.side * (TILE / 2.0)
+
+
+static func funnel_points(tile: Dictionary) -> Array[Vector3]:
+	var forward: Vector3 = DIRS[tile.dir]
+	var points: Array[Vector3] = []
+	var steps := 16
+	for i in steps + 1:
+		var t := float(i) / steps
+		var along := lerpf(TILE * 0.6, TILE * 2.0, t)
+		var lateral := TILE / 2.0 * (1.0 + smoothstep(TILE, TILE * 2.0, along))
+		points.append(tile.entry + forward * along + tile.side * lateral + Vector3.DOWN * lerpf(FUNNEL_DROP - 0.6, FUNNEL_DROP, t))
+	return points
+
+
+## Embudo: se entra cayendo desde un saliente, se dan vueltas hasta el agujero y se cae a un
+## tobogán con paredes altas que lleva a la columna de la derecha, bastante más abajo.
+func _add_funnel(tile: Dictionary) -> void:
+	var forward: Vector3 = DIRS[tile.dir]
+	var along_x := absf(forward.x) > 0.5
+	var entry: Vector3 = tile.entry
+	add_block(entry + forward * 0.7, _oriented(1.4, THICKNESS, 3.0, along_x), S_FLOOR)
+	var center := funnel_center(tile)
+	add_funnel(center + Vector3.DOWN, 3.5, 1.0, 2.5, 0.8)
+	var points := funnel_points(tile)
+	add_chute(PackedVector3Array(points), 3.0, 1.5)
+	# Tope detrás de donde cae la canica, para que no se salga hacia atrás.
+	add_block(points[0] - forward * 0.2 + Vector3.UP * 1.5, _oriented(0.4, 2.0, 3.4, along_x), S_WALL)
+
+
+## Torre: un ascensor en una caja de paredes altas sube hasta lo alto de la torre de delante.
+## Si llegas cuando está arriba, caes por el hueco: hay que esperarlo.
+func _add_tower(tile: Dictionary, index: int) -> void:
+	var forward: Vector3 = DIRS[tile.dir]
+	var side: Vector3 = tile.side
+	var along_x := absf(forward.x) > 0.5
+	var cells: Array = tile.cells
+	var top: Vector3 = cells[1]
+	top.y = tile.y_out
+	add_platform(top, Vector3(TILE, THICKNESS, TILE), S_TOWER)
+	add_tower(top + Vector3.DOWN * THICKNESS, Vector2(TILE, TILE), tile.y_in - 2.0)
+	for s in [-1.0, 1.0]:
+		add_block(cells[0] + side * (s * (TILE / 2.0 - 0.2)) + Vector3.UP * (TOWER_RISE + 0.6),
+			_oriented(TILE, TOWER_RISE + 1.6, 0.4, along_x), S_WALL)
+	var lift := _oriented(TILE - 0.2, 0.6, TILE - 0.9, along_x)
+	add_moving_platform(cells[0], cells[0] + Vector3.UP * TOWER_RISE, lift, 6.0, 0.21 * index)
 
 
 ## Tamaño de una pieza alargada (largo en el sentido de avance, ancho de lado) según hacia dónde va.

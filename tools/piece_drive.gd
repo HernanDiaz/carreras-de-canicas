@@ -53,7 +53,7 @@ func _drive(piece: String, lane := 0.0, wait := 0.0) -> String:
 		for i in _points.size():
 			_points[i] += side * lane
 	_hold = wait
-	_speed = 7.0 if piece == "jump" else 4.0
+	_speed = {"jump": 7.0, "loop": 12.0, "catapult": 6.0}.get(piece, 4.0)
 	while _game.state != _game.State.PLAYING:
 		await get_tree().physics_frame
 	var spent := 0.0
@@ -86,6 +86,23 @@ func _route(pieces: Array) -> Array[Vector3]:
 			for i in range(1, 6):
 				var a := PI / 2.0 * i / 6.0
 				points.append(pivot - toward * CustomLevel.BANK_RADIUS * cos(a) + forward * CustomLevel.BANK_RADIUS * sin(a))
+		elif tile.t == "loop":
+			# Recto hacia el rizo: la propia vía lo lleva de lado hasta la salida.
+			var f: Vector3 = CustomLevel.DIRS[tile.dir]
+			points.append(tile.entry + f * 6.0)
+		elif tile.t == "spiral":
+			var f: Vector3 = CustomLevel.DIRS[tile.dir]
+			var start: Vector3 = tile.entry + f * CustomLevel.TILE
+			var r := CustomLevel.LOOP_RADIUS
+			for i in range(0, 13):
+				var a := TAU * i / 12.0
+				points.append(start + tile.side * r + (-tile.side * cos(a) + f * sin(a)) * r + Vector3.DOWN * CustomLevel.SPIRAL_DROP * i / 12.0)
+		elif tile.t == "chute":
+			points.append_array(CustomLevel.chute_points(tile))
+		elif tile.t == "funnel":
+			points.append(tile.entry + CustomLevel.DIRS[tile.dir] * 1.5)
+			points.append(CustomLevel.funnel_center(tile))
+			points.append_array(CustomLevel.funnel_points(tile).slice(4))
 		else:
 			for c: Vector3 in tile.cells:
 				points.append(c)

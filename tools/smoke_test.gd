@@ -124,7 +124,8 @@ func _all_pieces() -> Array:
 			["bridge", "spinner"], ["straight", "piston"], ["straight", "pendulum"], ["straight", "crusher"], ["down", "wind"],
 			["waves", ""], ["valley", ""], ["bank_left", ""], ["bank_right", ""], ["crumble", ""], ["trapdoor", ""],
 			["seesaw", ""], ["turntable", ""], ["moving", ""], ["jump", ""], ["barrels", ""], ["straight", "boost"], ["up", ""],
-			["right", ""], ["straight", "crusher"], ["left", ""]]:
+			["right", ""], ["straight", "crusher"], ["left", ""], ["loop", ""], ["spiral", ""], ["chute", ""], ["funnel", ""],
+			["catapult", ""], ["tower", ""]]:
 		pieces.append({t = spec[0], o = spec[1]})
 	return pieces
 

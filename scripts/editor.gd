@@ -16,7 +16,8 @@ const PIECE_KEYS := {
 	"valley": "PIECE_VALLEY", "bank_left": "PIECE_BANK_LEFT", "bank_right": "PIECE_BANK_RIGHT",
 	"conveyor": "PIECE_CONVEYOR", "crumble": "PIECE_CRUMBLE", "trapdoor": "PIECE_TRAPDOOR",
 	"seesaw": "PIECE_SEESAW", "turntable": "PIECE_TURNTABLE", "moving": "PIECE_MOVING",
-	"jump": "PIECE_JUMP", "barrels": "PIECE_BARRELS",
+	"jump": "PIECE_JUMP", "barrels": "PIECE_BARRELS", "loop": "PIECE_LOOP", "spiral": "PIECE_SPIRAL",
+	"chute": "PIECE_CHUTE", "funnel": "PIECE_FUNNEL", "catapult": "PIECE_CATAPULT", "tower": "PIECE_TOWER",
 }
 const OBSTACLE_KEYS := {
 	"": "OBS_NONE", "bumper": "OBS_BUMPER", "spinner": "OBS_SPINNER", "chaser": "OBS_CHASER",
@@ -24,8 +25,8 @@ const OBSTACLE_KEYS := {
 	"pendulum": "OBS_PENDULUM", "crusher": "OBS_CRUSHER", "wind": "OBS_WIND", "boost": "OBS_BOOST",
 }
 ## Pestañas de la barra de abajo.
-const TABS := ["track", "traps", "obstacles"]
-const TAB_KEYS := {"track": "TAB_TRACK", "traps": "TAB_TRAPS", "obstacles": "TAB_OBSTACLES"}
+const TABS := ["track", "traps", "big", "obstacles"]
+const TAB_KEYS := {"track": "TAB_TRACK", "traps": "TAB_TRAPS", "big": "TAB_BIG", "obstacles": "TAB_OBSTACLES"}
 const TOOL_WIDTH := 150.0
 const BOTTOM_HEIGHT := 186.0
 
@@ -461,6 +462,8 @@ func _build_edit() -> Control:
 		_add_tool(_strips.track, piece, PIECE_KEYS[piece], _add_piece.bind(piece), _piece_buttons)
 	for piece: String in CustomLevel.TRAP_PIECES:
 		_add_tool(_strips.traps, piece, PIECE_KEYS[piece], _add_piece.bind(piece), _piece_buttons)
+	for piece: String in CustomLevel.BIG_PIECES:
+		_add_tool(_strips.big, piece, PIECE_KEYS[piece], _add_piece.bind(piece), _piece_buttons)
 	for obstacle: String in CustomLevel.OBSTACLES:
 		var b := _add_tool(_strips.obstacles, obstacle, OBSTACLE_KEYS[obstacle], _set_obstacle.bind(obstacle), _obstacle_buttons)
 		b.toggle_mode = true
