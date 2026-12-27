@@ -12,12 +12,22 @@ const DEFAULT_ZOOM := 26.0
 ## Iconos de las piezas y obstáculos (claves de traducción).
 const PIECE_KEYS := {
 	"straight": "PIECE_STRAIGHT", "left": "PIECE_LEFT", "right": "PIECE_RIGHT", "down": "PIECE_DOWN",
-	"up": "PIECE_UP", "bridge": "PIECE_BRIDGE", "ice": "PIECE_ICE",
+	"up": "PIECE_UP", "bridge": "PIECE_BRIDGE", "ice": "PIECE_ICE", "waves": "PIECE_WAVES",
+	"valley": "PIECE_VALLEY", "bank_left": "PIECE_BANK_LEFT", "bank_right": "PIECE_BANK_RIGHT",
+	"conveyor": "PIECE_CONVEYOR", "crumble": "PIECE_CRUMBLE", "trapdoor": "PIECE_TRAPDOOR",
+	"seesaw": "PIECE_SEESAW", "turntable": "PIECE_TURNTABLE", "moving": "PIECE_MOVING",
+	"jump": "PIECE_JUMP", "barrels": "PIECE_BARRELS",
 }
 const OBSTACLE_KEYS := {
 	"": "OBS_NONE", "bumper": "OBS_BUMPER", "spinner": "OBS_SPINNER", "chaser": "OBS_CHASER",
-	"wind": "OBS_WIND", "boost": "OBS_BOOST",
+	"patroller": "OBS_PATROLLER", "worm": "OBS_WORM", "acid": "OBS_ACID", "piston": "OBS_PISTON",
+	"pendulum": "OBS_PENDULUM", "crusher": "OBS_CRUSHER", "wind": "OBS_WIND", "boost": "OBS_BOOST",
 }
+## Pestañas de la barra de abajo.
+const TABS := ["track", "traps", "obstacles"]
+const TAB_KEYS := {"track": "TAB_TRACK", "traps": "TAB_TRAPS", "obstacles": "TAB_OBSTACLES"}
+const TOOL_WIDTH := 150.0
+const BOTTOM_HEIGHT := 186.0
 
 ## Circuitos guardados.
 var _levels: Array = []
@@ -58,6 +68,10 @@ var _exit_armed := 0.0
 var _undo_button: Button
 var _piece_buttons := {}
 var _obstacle_buttons := {}
+var _tab_buttons := {}
+var _strips := {}
+var _scroll: ScrollContainer
+var _on_last_label: Label
 
 @onready var ui_root: Control = $UI/Root
 @onready var pivot: Node3D = $CameraPivot
@@ -402,12 +416,12 @@ func _build_edit() -> Control:
 		b.add_theme_font_size_override("font_size", 34)
 		view.add_child(b)
 
-	# Abajo: piezas (y deshacer) y obstáculos para la última pieza.
+	# Abajo: pestañas (Pista, Trampas, Obstáculos) y una fila de botones que se desliza.
 	var bottom := PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_left = 8.0
 	bottom.offset_right = -8.0
-	bottom.offset_top = -190.0
+	bottom.offset_top = -BOTTOM_HEIGHT
 	bottom.offset_bottom = -8.0
 	var flat := StyleBoxFlat.new()
 	flat.bg_color = Color(UI.C_PANEL, 0.85)
@@ -418,43 +432,72 @@ func _build_edit() -> Control:
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 8)
 	bottom.add_child(rows)
-	var pieces_row := HBoxContainer.new()
-	pieces_row.add_theme_constant_override("separation", 8)
-	rows.add_child(pieces_row)
-	for piece: String in CustomLevel.PIECES:
-		var b := _tool_button(tr(PIECE_KEYS[piece]), _add_piece.bind(piece))
-		pieces_row.add_child(b)
-		_piece_buttons[piece] = b
-	_undo_button = _tool_button(tr("UNDO"), _undo)
-	_undo_button.theme_type_variation = UI.SECONDARY
-	pieces_row.add_child(_undo_button)
-	var obstacles_row := HBoxContainer.new()
-	obstacles_row.add_theme_constant_override("separation", 8)
-	rows.add_child(obstacles_row)
-	var on_last := UI.label(tr("ON_LAST_PIECE"), 22, UI.C_MUTED)
-	on_last.custom_minimum_size.x = 150
-	on_last.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	on_last.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	on_last.size_flags_stretch_ratio = 1.3
-	obstacles_row.add_child(on_last)
+	var tabs_row := HBoxContainer.new()
+	tabs_row.add_theme_constant_override("separation", 8)
+	rows.add_child(tabs_row)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 84
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rows.add_child(scroll)
+	# Una sola fila dentro del desplazable: en ella solo se ve la tira de la pestaña elegida.
+	var holder := HBoxContainer.new()
+	scroll.add_child(holder)
+	_scroll = scroll
+	var group := ButtonGroup.new()
+	for tab: String in TABS:
+		var tab_button := UI.button(tr(TAB_KEYS[tab]), _show_tab.bind(tab), 180.0)
+		tab_button.custom_minimum_size.y = 56
+		tab_button.toggle_mode = true
+		tab_button.button_group = group
+		tab_button.add_theme_font_size_override("font_size", 24)
+		tabs_row.add_child(tab_button)
+		_tab_buttons[tab] = tab_button
+		var strip := HBoxContainer.new()
+		strip.add_theme_constant_override("separation", 8)
+		strip.visible = false
+		holder.add_child(strip)
+		_strips[tab] = strip
+	for piece: String in CustomLevel.TRACK_PIECES:
+		_add_tool(_strips.track, piece, PIECE_KEYS[piece], _add_piece.bind(piece), _piece_buttons)
+	for piece: String in CustomLevel.TRAP_PIECES:
+		_add_tool(_strips.traps, piece, PIECE_KEYS[piece], _add_piece.bind(piece), _piece_buttons)
 	for obstacle: String in CustomLevel.OBSTACLES:
-		var b := _tool_button(tr(OBSTACLE_KEYS[obstacle]), _set_obstacle.bind(obstacle))
+		var b := _add_tool(_strips.obstacles, obstacle, OBSTACLE_KEYS[obstacle], _set_obstacle.bind(obstacle), _obstacle_buttons)
 		b.toggle_mode = true
-		obstacles_row.add_child(b)
-		_obstacle_buttons[obstacle] = b
+	_on_last_label = UI.label(tr("ON_LAST_PIECE"), 22, UI.C_MUTED)
+	_on_last_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_on_last_label.clip_text = true
+	_on_last_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_on_last_label.custom_minimum_size.x = 60
+	tabs_row.add_child(_on_last_label)
+	_undo_button = UI.button(tr("UNDO"), _undo, 180.0)
+	_undo_button.custom_minimum_size.y = 56
+	_undo_button.theme_type_variation = UI.SECONDARY
+	tabs_row.add_child(_undo_button)
+	_show_tab("track")
 	return screen
 
 
-## Botón de la barra de piezas: todos igual de anchos y el texto, si no cabe, se recorta.
-func _tool_button(text: String, on_pressed: Callable) -> Button:
-	var b := UI.button(text, on_pressed, 90.0)
+## Botón de la fila de piezas u obstáculos (al menos TOOL_WIDTH de ancho; si el nombre es largo,
+## crece: la fila se desliza). Deja pasar el arrastre a la fila, para poder deslizarla con el dedo.
+func _add_tool(strip: HBoxContainer, key: String, text_key: String, on_pressed: Callable, into: Dictionary) -> Button:
+	var text := tr(text_key)
+	var b := UI.button(text, on_pressed, TOOL_WIDTH)
 	b.custom_minimum_size.y = 76
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.clip_text = true
-	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size", 22)
-	b.tooltip_text = text
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	strip.add_child(b)
+	into[key] = b
 	return b
+
+
+func _show_tab(tab: String) -> void:
+	for key: String in _strips:
+		_strips[key].visible = key == tab
+	for key: String in _tab_buttons:
+		_tab_buttons[key].set_pressed_no_signal(key == tab)
+	_on_last_label.visible = tab == "obstacles"
+	_scroll.scroll_horizontal = 0
 
 
 func _open_edit(level_data: Dictionary, index: int, dirty: bool) -> void:
@@ -492,6 +535,13 @@ func _set_obstacle(obstacle: String) -> void:
 	var last: Dictionary = pieces.back()
 	if not CustomLevel.allows(last.t, obstacle):
 		_show_message(tr("NOT_HERE"))
+		_refresh()
+		return
+	var trial: Array = pieces.duplicate(true)
+	trial.back().o = obstacle
+	if CustomLevel.layout(trial).clash >= 0:
+		_show_message(tr("NO_ROOM"))
+		Audio.play("zap")
 		_refresh()
 		return
 	last.o = obstacle

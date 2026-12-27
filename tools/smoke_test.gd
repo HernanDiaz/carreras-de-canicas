@@ -75,14 +75,29 @@ func _check_custom_layout() -> void:
 	var flat := CustomLevel.layout(p.call(["straight", "right", "down", "right", "right", "right"]))
 	_expect(flat.clash >= 0, "circuito: pasar 1,5 m por debajo no debe caber")
 	# Las piezas encajan: cada una empieza donde acaba la anterior y la meta detrás de la última.
-	var all := CustomLevel.layout(p.call(CustomLevel.PIECES))
+	var all := CustomLevel.layout(_all_pieces())
+	_expect(all.clash == -1, "circuito: el de todas las piezas choca en la %d" % all.clash)
 	var entry := Vector3(0, 0, -3)
 	for tile: Dictionary in all.tiles:
 		_expect(tile.entry.is_equal_approx(entry), "circuito: %s empieza en %s y no en %s" % [tile.t, tile.entry, entry])
-		entry = tile.center + CustomLevel.DIRS[tile.out_dir] * (CustomLevel.TILE / 2.0)
-		entry.y = tile.y_out
+		entry = tile.exit
+		# La salida queda en el borde de una casilla, mirando hacia donde sigue el circuito.
+		var next: Vector3 = entry + CustomLevel.DIRS[tile.out_dir] * (CustomLevel.TILE / 2.0)
+		_expect(is_equal_approx(fposmod(next.x, CustomLevel.TILE), 0.0) and is_equal_approx(fposmod(next.z + 1.0, CustomLevel.TILE), 0.0),
+			"circuito: %s acaba fuera de la cuadrícula (%s)" % [tile.t, tile.exit])
 	_expect(all.goal.center.is_equal_approx(entry + CustomLevel.DIRS[all.goal.dir] * (CustomLevel.TILE / 2.0)),
 		"circuito: la meta no va detrás de la última pieza")
+	# Cada pieza y cada obstáculo tiene su texto en el editor, y todos los obstáculos caben en alguna pieza.
+	var keys: GDScript = load("res://scripts/editor.gd")
+	for piece: String in CustomLevel.PIECES:
+		_expect(CustomLevel.INFO.has(piece) and keys.PIECE_KEYS.has(piece), "circuito: pieza %s sin datos o sin texto" % piece)
+	for obstacle: String in CustomLevel.OBSTACLES:
+		_expect(keys.OBSTACLE_KEYS.has(obstacle) and not CustomLevel.OBSTACLES[obstacle].is_empty(), "circuito: obstáculo %s sin texto" % obstacle)
+	# Los obstáculos altos y el pistón ocupan sitio: no se puede pasar por encima ni pegado.
+	var around: Array = p.call(["straight", "right", "up", "up", "right", "right", "up", "up", "straight"])
+	_expect(CustomLevel.layout(around).clash == -1, "circuito: pasar 4 m por encima de una recta debe caber")
+	around[0].o = "pendulum"
+	_expect(CustomLevel.layout(around).clash == 8, "circuito: deja pasar por encima de un péndulo (%d)" % CustomLevel.layout(around).clash)
 	# Lo leído del disco: basura fuera, obstáculos que no caben quitados, nombre recortado.
 	_expect(CustomLevel.sanitize_list("hola").is_empty() and CustomLevel.sanitize_list([1, null, "x"]).is_empty(),
 		"circuito: datos basura no dan circuitos")
@@ -102,6 +117,18 @@ func _check_custom_layout() -> void:
 	_expect(CustomLevel.sanitize_list(JSON.parse_string(JSON.stringify(saved))) == saved, "circuito: guardar y leer no coincide")
 
 
+## Circuito con todas las piezas y todos los obstáculos (sin chocar).
+func _all_pieces() -> Array:
+	var pieces := []
+	for spec in [["straight", "bumper"], ["conveyor", "acid"], ["left", "patroller"], ["right", "worm"], ["ice", "chaser"],
+			["bridge", "spinner"], ["straight", "piston"], ["straight", "pendulum"], ["straight", "crusher"], ["down", "wind"],
+			["waves", ""], ["valley", ""], ["bank_left", ""], ["bank_right", ""], ["crumble", ""], ["trapdoor", ""],
+			["seesaw", ""], ["turntable", ""], ["moving", ""], ["jump", ""], ["barrels", ""], ["straight", "boost"], ["up", ""],
+			["right", ""], ["straight", "crusher"], ["left", ""]]:
+		pieces.append({t = spec[0], o = spec[1]})
+	return pieces
+
+
 ## Editor: lista vacía, crear un circuito pieza a pieza, obstáculos, deshacer y que todo quepa.
 func _check_editor() -> void:
 	var editor: Node = load("res://scenes/editor.tscn").instantiate()
@@ -112,9 +139,15 @@ func _check_editor() -> void:
 	_expect(editor._list_screen.visible and not editor._edit_screen.visible, "editor: no empieza en la lista")
 	editor._new_level()
 	_expect(editor._edit_screen.visible and editor._data.pieces.is_empty() and editor._dirty, "editor: Nuevo circuito no abre el editor")
-	for piece: String in CustomLevel.PIECES:
+	var basic := ["straight", "left", "right", "down", "up", "bridge", "ice"]
+	for piece: String in basic:
 		editor._add_piece(piece)
-	_expect(editor._data.pieces.size() == CustomLevel.PIECES.size(), "editor: no añade todas las piezas (%d)" % editor._data.pieces.size())
+	_expect(editor._data.pieces.size() == basic.size(), "editor: no añade todas las piezas (%d)" % editor._data.pieces.size())
+	# Pestañas: cada una enseña su fila de botones.
+	for tab: String in editor.TABS:
+		editor._show_tab(tab)
+		_expect(editor._strips[tab].visible and editor._tab_buttons[tab].button_pressed, "editor: la pestaña %s no se ve" % tab)
+	editor._show_tab("track")
 	# Hielo al final: admite bola de acero pero no hay seta en una bajada.
 	editor._set_obstacle("chaser")
 	_expect(editor._data.pieces.back().o == "chaser" and editor._obstacle_buttons["chaser"].button_pressed,
@@ -171,9 +204,7 @@ func _check_editor() -> void:
 ## Jugar un circuito del editor: se construye, la canica espera apoyada en la salida, la pausa
 ## lleva al editor y al ganar queda superado en el borrador del editor.
 func _check_custom_game() -> void:
-	var pieces := []
-	for spec in [["straight", "bumper"], ["right", "spinner"], ["down", "wind"], ["left", ""], ["bridge", "boost"], ["ice", "chaser"], ["up", ""]]:
-		pieces.append({t = spec[0], o = spec[1]})
+	var pieces := _all_pieces()
 	var data := {name = "Prueba", pieces = pieces, verified = false, best = 0.0}
 	GameState.editor_draft = {data = data, index = -1, dirty = false}
 	GameState.custom = data.duplicate(true)

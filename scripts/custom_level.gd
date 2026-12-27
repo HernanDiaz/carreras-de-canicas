@@ -18,19 +18,50 @@ const MAX_PIECES := 60
 const MAX_LEVELS := 30
 const MAX_NAME := 24
 const BRIDGE_WIDTH := 1.6
+## Radio (al centro de la pista) de la curva peraltada: entra y sale por casillas de la cuadrícula.
+const BANK_RADIUS := 6.0
+## Velocidad que da el salto (hacia delante y hacia arriba): cruza una casilla de vacío.
+const JUMP_FORWARD := 6.0
+const JUMP_UP := 6.0
 const SAVE_PATH := "user://circuitos.json"
 
-## Piezas de pista, en el orden de la barra del editor.
-const PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice"]
+## Cómo es cada pieza: `len` casillas de largo, `turn` (-1 izquierda, 1 derecha), `rise` lo que
+## sube (negativo si baja), `wide` si ocupa también la columna de al lado (curva peraltada),
+## `low`/`high` lo que sobresale por debajo/encima del suelo.
+const INFO := {
+	"straight": {}, "left": {turn = -1}, "right": {turn = 1},
+	"down": {rise = -DROP}, "up": {rise = RISE}, "bridge": {}, "ice": {},
+	"waves": {high = 0.5}, "valley": {rise = -DROP, high = 1.0},
+	"bank_left": {len = 2, turn = -1, wide = true, low = 1.0, high = 1.0},
+	"bank_right": {len = 2, turn = 1, wide = true, low = 1.0, high = 1.0},
+	"conveyor": {}, "crumble": {}, "trapdoor": {}, "seesaw": {low = 0.8, high = 0.8}, "turntable": {},
+	"moving": {len = 2}, "jump": {len = 2, high = 2.5}, "barrels": {len = 2, rise = 2.0 * RISE, high = 1.2},
+}
+## Piezas de pista, por pestañas del editor (el orden es el de los botones).
+const TRACK_PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "valley", "bank_left", "bank_right"]
+const TRAP_PIECES := ["conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving", "jump", "barrels"]
+const PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "valley", "bank_left", "bank_right",
+	"conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving", "jump", "barrels"]
+
+## Piezas planas de una casilla donde cabe casi todo.
+const _FLAT := ["straight", "left", "right", "ice", "conveyor"]
 ## Obstáculos que se pueden poner sobre una pieza ("" = ninguno) y en qué piezas caben.
 const OBSTACLES := {
-	"": ["straight", "left", "right", "down", "up", "bridge", "ice"],
+	"": PIECES,
 	"bumper": ["straight", "left", "right", "ice"],
 	"spinner": ["straight", "left", "right", "ice", "bridge"],
 	"chaser": ["straight", "left", "right", "ice"],
-	"wind": ["straight", "left", "right", "down", "up", "bridge", "ice"],
+	"patroller": _FLAT,
+	"worm": ["straight", "left", "right", "ice"],
+	"acid": _FLAT,
+	"piston": ["straight", "bridge", "ice", "conveyor"],
+	"pendulum": ["straight", "bridge", "ice", "conveyor", "down", "up"],
+	"crusher": ["straight", "bridge", "ice", "conveyor"],
+	"wind": ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "conveyor", "seesaw"],
 	"boost": ["straight", "bridge", "ice"],
 }
+## Lo que los obstáculos altos sobresalen por encima de la pista (no puede pasar nada por ahí).
+const OBSTACLE_HEIGHT := {"pendulum": 4.6, "crusher": 6.0}
 ## Direcciones de avance: 0 = -z (como sale la canica de la salida), 1 = +x, 2 = +z, 3 = -x.
 const DIRS := [Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0)]
 
@@ -49,17 +80,20 @@ func build() -> void:
 	add_goal(goal.center)
 
 
-## Tiempo límite: más piezas, más tiempo.
+## Tiempo límite: más casillas, más tiempo.
 static func time_for(level_data: Dictionary) -> float:
-	return clampf(20.0 + 4.0 * level_data.get("pieces", []).size(), 30.0, 300.0)
+	var cells := 0
+	for piece: Dictionary in level_data.get("pieces", []):
+		cells += INFO.get(piece.t, {}).get("len", 1)
+	return clampf(20.0 + 4.0 * cells, 30.0, 300.0)
 
 
 static func allows(piece: String, obstacle: String) -> bool:
 	return OBSTACLES.has(obstacle) and piece in OBSTACLES[obstacle]
 
 
-## Coloca las piezas una detrás de otra. Devuelve {tiles, goal, clash}: cada casilla con su
-## centro (a ras de suelo), dirección de entrada y salida y alturas; `clash` es el índice de la
+## Coloca las piezas una detrás de otra. Devuelve {tiles, goal, clash}: cada pieza con su
+## centro (a ras de suelo), entrada, salida, direcciones y alturas; `clash` es el índice de la
 ## primera pieza que choca con otra parte del circuito (la meta es el índice pieces.size()), o -1.
 static func layout(pieces: Array) -> Dictionary:
 	var used := {}
@@ -74,24 +108,52 @@ static func layout(pieces: Array) -> Dictionary:
 	for i in pieces.size():
 		var piece: Dictionary = pieces[i]
 		var t: String = piece.t
-		var center: Vector3 = entry + DIRS[dir] * (TILE / 2.0)
-		var out_dir := dir
-		if t == "left":
-			out_dir = (dir + 3) % 4
-		elif t == "right":
-			out_dir = (dir + 1) % 4
-		var y_out := entry.y
-		if t == "down":
-			y_out -= DROP
-		elif t == "up":
-			y_out += RISE
+		var o: String = piece.get("o", "")
+		var info: Dictionary = INFO.get(t, {})
+		var length: int = info.get("len", 1)
+		var turn: int = info.get("turn", 0)
+		var forward: Vector3 = DIRS[dir]
+		var out_dir := (dir + turn + 4) % 4
+		var side: Vector3 = DIRS[(dir + 1) % 4]
+		var y_out: float = entry.y + info.get("rise", 0.0)
+		# Casillas que ocupa (centros) y punto de salida.
+		var cells: Array[Vector3] = []
+		var exit: Vector3
+		if info.get("wide", false):
+			var toward: Vector3 = DIRS[out_dir]
+			for f in [2.0, 6.0]:
+				for l in [0.0, 4.0]:
+					cells.append(entry + forward * f + toward * l)
+			exit = entry + forward * BANK_RADIUS + toward * BANK_RADIUS
+		elif turn != 0:
+			cells.append(entry + forward * (TILE / 2.0))
+			exit = cells[0] + DIRS[out_dir] * (TILE / 2.0)
+		else:
+			for k in length:
+				cells.append(entry + forward * (TILE / 2.0 + TILE * k))
+			exit = entry + forward * (TILE * length)
+		exit.y = y_out
+		var center := Vector3.ZERO
+		for c in cells:
+			center += c
+		center /= cells.size()
 		center.y = (entry.y + y_out) / 2.0
-		tiles.append({t = t, o = piece.o, center = center, entry = entry, dir = dir, out_dir = out_dir,
-			y_in = entry.y, y_out = y_out})
-		if not _occupy(used, _cell(center), minf(entry.y, y_out), maxf(entry.y, y_out)) and clash < 0:
+		var low: float = minf(entry.y, y_out) - info.get("low", 0.0)
+		var high: float = maxf(entry.y, y_out) + info.get("high", 0.0)
+		if allows(t, o):
+			high += OBSTACLE_HEIGHT.get(o, 0.0)
+		var fits := true
+		for c in cells:
+			fits = _occupy(used, _cell(c), low, high) and fits
+		# El pistón asoma por el borde: su caja ocupa la casilla de al lado.
+		var piston_side: Vector3 = side * (1.0 if i % 2 == 0 else -1.0)
+		if o == "piston" and allows(t, o):
+			fits = _occupy(used, _cell(cells[0] + piston_side * TILE), entry.y, entry.y + 2.0) and fits
+		if not fits and clash < 0:
 			clash = i
-		entry = center + DIRS[out_dir] * (TILE / 2.0)
-		entry.y = y_out
+		tiles.append({t = t, o = o, center = center, entry = entry, exit = exit, dir = dir, out_dir = out_dir,
+			y_in = entry.y, y_out = y_out, cells = cells, side = side, piston_side = piston_side})
+		entry = exit
 		dir = out_dir
 	var goal_center: Vector3 = entry + DIRS[dir] * (TILE / 2.0)
 	if not _occupy(used, _cell(goal_center), entry.y, entry.y) and clash < 0:
@@ -119,26 +181,100 @@ static func _occupy(used: Dictionary, cell: Vector2i, low: float, high: float) -
 func _build_tile(tile: Dictionary, index: int) -> void:
 	var t: String = tile.t
 	var center: Vector3 = tile.center
+	var entry: Vector3 = tile.entry
+	var exit: Vector3 = tile.exit
 	var forward: Vector3 = DIRS[tile.dir]
+	var side: Vector3 = tile.side
+	var cells: Array = tile.cells
+	var along_x := absf(forward.x) > 0.5
+	var square := Vector3(TILE, THICKNESS, TILE)
 	match t:
 		"straight":
-			add_platform(center, Vector3(TILE, THICKNESS, TILE))
+			add_platform(center, square)
 		"ice":
-			add_ice_platform(center, Vector3(TILE, THICKNESS, TILE))
+			add_ice_platform(center, square)
 		"bridge":
-			var along_x := absf(forward.x) > 0.5
-			var size := Vector3(TILE, THICKNESS, BRIDGE_WIDTH) if along_x else Vector3(BRIDGE_WIDTH, THICKNESS, TILE)
-			add_block(center, size, S_BRIDGE)
+			add_block(center, _oriented(TILE, THICKNESS, BRIDGE_WIDTH, along_x), S_BRIDGE)
 		"left", "right":
-			add_platform(center, Vector3(TILE, THICKNESS, TILE))
+			add_platform(center, square)
 			# Barandillas en la parte de fuera de la curva: al fondo y en el lado contrario a la salida.
 			_add_rail(center, tile.dir)
 			_add_rail(center, (tile.out_dir + 2) % 4)
 		"down", "up":
-			var exit: Vector3 = center + forward * (TILE / 2.0)
-			exit.y = tile.y_out
-			add_ramp(tile.entry, exit, TILE, S_RAMP, THICKNESS)
+			add_ramp(entry, exit, TILE, S_RAMP, THICKNESS)
+		"waves":
+			add_waves(entry, exit, TILE, 1, 0.5)
+		"valley":
+			# Canal en V que baja: el surco va a la altura de las piezas de antes y de después.
+			add_valley(entry + Vector3.UP, exit + Vector3.UP, TILE, 1.0)
+		"bank_left", "bank_right":
+			_add_banked(tile)
+		"conveyor":
+			add_conveyor(entry, exit, TILE, 10.0)
+		"crumble":
+			# Cuatro baldosas que se caen al pisarlas.
+			for f in [-1.0, 1.0]:
+				for l in [-1.0, 1.0]:
+					add_crumble(center + forward * f + side * l, Vector3(1.95, 0.6, 1.95))
+		"trapdoor":
+			add_trapdoor(center, square, 3.0, 1.0, 0.37 * index)
+		"seesaw":
+			add_seesaw(center, _oriented(TILE, 0.5, 2.4, along_x), forward, 25.0, 2.6, 0.29 * index)
+		"turntable":
+			add_turntable(center, TILE / 2.0, 40.0 if index % 2 == 0 else -40.0)
+		"moving":
+			# Va y viene entre las dos casillas: hay que esperarla y bajarse a tiempo.
+			add_moving_platform(cells[0], cells[1], square, 6.0, 0.23 * index)
+		"jump":
+			add_platform(cells[0], square)
+			_add_rail(cells[0], (tile.dir + 1) % 4)
+			_add_rail(cells[0], (tile.dir + 3) % 4)
+			_add_launcher(cells[0] + forward * 0.6, forward)
+		"barrels":
+			add_ramp(entry, exit, TILE, S_RAMP, THICKNESS)
+			add_barrels(exit, entry, TILE, 3.0, 2.6, 0.3 * index, true, 2)
 	_add_obstacle(tile, index)
+
+
+## Tamaño de una pieza alargada (largo en el sentido de avance, ancho de lado) según hacia dónde va.
+static func _oriented(length: float, height: float, width: float, along_x: bool) -> Vector3:
+	return Vector3(length, height, width) if along_x else Vector3(width, height, length)
+
+
+## Curva peraltada de 90 grados (ocupa 2x2 casillas): entra y sale plana por la cuadrícula.
+func _add_banked(tile: Dictionary) -> void:
+	var entry: Vector3 = tile.entry
+	var toward: Vector3 = DIRS[tile.out_dir]
+	var forward: Vector3 = DIRS[tile.dir]
+	var pivot := entry + toward * BANK_RADIUS
+	var start := (entry - pivot) / BANK_RADIUS
+	var from_angle := atan2(start.x, start.z)
+	# Gira 90 grados hacia donde queda la salida.
+	var to_angle := from_angle + PI / 2.0
+	if Vector3(sin(to_angle), 0, cos(to_angle)).distance_to(forward) > 0.1:
+		to_angle = from_angle - PI / 2.0
+	add_banked_curve(pivot, BANK_RADIUS, from_angle, to_angle, TILE, 30.0)
+
+
+## Lanzador del salto: toda la anchura de la pista, para que no se pueda pasar por un lado.
+func _add_launcher(floor_pos: Vector3, forward: Vector3) -> void:
+	var along_x := absf(forward.x) > 0.5
+	var pad := BoxMesh.new()
+	pad.size = _oriented(1.4, 0.08, TILE - 0.4, along_x)
+	pad.material = _material(C_JUMP, 1.6)
+	var instance := _add_mesh(self, pad, floor_pos + Vector3(0, 0.04, 0))
+	_animators.append(func(t: float) -> void:
+		instance.scale = Vector3.ONE * (1.0 + 0.04 * sin(t * 6.0))
+	)
+	var area := _add_area(floor_pos + Vector3(0, 0.4, 0), _oriented(1.4, 0.8, TILE, along_x))
+	area.body_entered.connect(func(body_in: Node3D) -> void:
+		var m := body_in as Marble
+		if m != null:
+			m.linear_velocity = forward * JUMP_FORWARD + Vector3.UP * JUMP_UP
+			if m == marble:
+				Audio.play("launch", -3.0, 1.15)
+				Audio.vibrate(30)
+	)
 
 
 ## Barandilla baja en el borde de la casilla que mira hacia `dir`.
@@ -155,6 +291,10 @@ func _add_obstacle(tile: Dictionary, index: int) -> void:
 		return
 	var center: Vector3 = tile.center
 	var forward: Vector3 = DIRS[tile.dir]
+	var side: Vector3 = tile.side
+	var along_x := absf(forward.x) > 0.5
+	# Los obstáculos de un lado van alternando de lado de una pieza a otra.
+	var flip := 1.0 if index % 2 == 0 else -1.0
 	match o:
 		"bumper":
 			add_bumper(center)
@@ -163,11 +303,40 @@ func _add_obstacle(tile: Dictionary, index: int) -> void:
 		"chaser":
 			add_chaser(center)
 		"wind":
-			# Viento de costado, alternando el lado de una pieza a otra.
-			var across: Vector3 = DIRS[(tile.dir + (1 if index % 2 == 0 else 3)) % 4]
-			add_wind(center, Vector3(TILE, 4, TILE), across, 14.0, 3.0, 0.3 * index)
+			add_wind(center, Vector3(TILE, 4, TILE), side * flip, 14.0, 3.0, 0.3 * index)
 		"boost":
 			add_boost(center, forward, 6.0, Vector2(2.2, 2.2))
+		"acid":
+			var size := _oriented(2.6, 0, 2.0, along_x)
+			add_acid(center + side * flip, Vector2(size.x, size.z))
+		"patroller":
+			add_patroller(center - side * 1.4, center + side * 1.4, 2.6, 0.29 * index)
+		"worm":
+			add_worm(center + (side * flip + forward) * 1.3, center, Vector2(TILE, TILE))
+		"piston":
+			var push: Vector3 = tile.piston_side
+			add_piston(center + push * (TILE / 2.0), -push, 2.8, 2.8, 0.31 * index)
+		"pendulum":
+			add_pendulum(center, 3.5, 65.0, 2.8, forward, 0.27 * index)
+		"crusher":
+			_add_crusher(center, along_x, index)
+
+
+## La prensa del juego tiene el pórtico a los lados en x: si la pista va en x, se gira con un
+## nivel auxiliar que lleva su propio reloj y avisa si aplasta.
+func _add_crusher(center: Vector3, along_x: bool, index: int) -> void:
+	var size := Vector2(2.6, 2.2)
+	var phase := 0.33 * index
+	if not along_x:
+		add_crusher(center, size, 2.6, phase)
+		return
+	var turned := Level.new()
+	turned.marble = marble
+	turned.position = center
+	turned.rotation.y = PI / 2.0
+	add_child(turned)
+	turned.marble_killed.connect(func(reason: String) -> void: marble_killed.emit(reason))
+	turned.add_crusher(Vector3.ZERO, size, 2.6, phase)
 
 
 # --- Guardado -----------------------------------------------------------------
