@@ -7,6 +7,7 @@ const GHOST_DIR := "user://fantasmas"
 const MAX_GHOST_FLOATS := 1_000_000
 const GAME_SCENE := "res://scenes/game.tscn"
 const MENU_SCENE := "res://scenes/menu.tscn"
+const EDITOR_SCENE := "res://scenes/editor.tscn"
 
 ## El progreso (récords, logros o un reinicio) ha cambiado: se sube a la nube y el menú
 ## se actualiza. También llega cuando se recibe progreso nuevo de la nube.
@@ -83,6 +84,14 @@ var language := ""
 ## Pantalla que abre el menú al volver de una partida ("levels", "lobby"...). Vacío = portada.
 var open_screen := ""
 
+## Circuito del editor que se está jugando (vacío = un nivel normal, el de current_level).
+var custom := {}
+## true si ese circuito se está probando desde el editor (al acabar se vuelve a él).
+var custom_from_editor := false
+## Lo que había en el editor al ir a probar el circuito, para seguir al volver:
+## {data, index (posición en la lista guardada o -1), dirty}. Vacío = abrir la lista.
+var editor_draft := {}
+
 
 func _ready() -> void:
 	# La física va a 60 Hz y sin interpolar: en móviles de 90/120 Hz pintar más de 60 imágenes
@@ -111,6 +120,7 @@ func cycle_language() -> void:
 func play(index: int) -> void:
 	Net.leave()
 	current_level = index
+	custom = {}
 	get_tree().paused = false
 	Audio.duck_music(false)
 	get_tree().change_scene_to_file(GAME_SCENE)
@@ -118,9 +128,29 @@ func play(index: int) -> void:
 
 func go_to_menu(screen := "levels") -> void:
 	open_screen = screen
+	custom = {}
+	editor_draft = {}
 	get_tree().paused = false
 	Audio.duck_music(false)
 	get_tree().change_scene_to_file(MENU_SCENE)
+
+
+## Juega un circuito del editor (`from_editor`: se está probando y al acabar se vuelve al editor).
+func play_custom(level_data: Dictionary, from_editor: bool) -> void:
+	Net.leave()
+	custom = level_data.duplicate(true)
+	custom_from_editor = from_editor
+	get_tree().paused = false
+	Audio.duck_music(false)
+	get_tree().change_scene_to_file(GAME_SCENE)
+
+
+## Abre el editor de circuitos (con editor_draft, sigue con el circuito que se estaba editando).
+func open_editor() -> void:
+	custom = {}
+	get_tree().paused = false
+	Audio.duck_music(false)
+	get_tree().change_scene_to_file(EDITOR_SCENE)
 
 
 ## Inclinación máxima por defecto: en un móvil se mueve sin querer más que una tablet,

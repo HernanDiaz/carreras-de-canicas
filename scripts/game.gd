@@ -25,6 +25,8 @@ var time_left := 60.0
 var elapsed := 0.0
 var respawn_point := Vector3.ZERO
 var race := false
+## Circuito hecho con el editor (GameState.custom) en vez de uno de los niveles del juego.
+var custom := false
 
 var _countdown := COUNTDOWN_TIME
 var _message_time := 0.0
@@ -85,10 +87,18 @@ func _ready() -> void:
 	_environment = world_environment.environment.duplicate()
 	world_environment.environment = _environment
 	UI.fit_safe_area(hud)
-	race = Net.in_race
+	custom = not GameState.custom.is_empty()
+	race = Net.in_race and not custom
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
-	var info: Dictionary = GameState.LEVELS[GameState.current_level]
-	level = load(info.script).new()
+	var info: Dictionary
+	if custom:
+		var custom_level := CustomLevel.new()
+		custom_level.data = GameState.custom
+		level = custom_level
+		info = {time = CustomLevel.time_for(GameState.custom)}
+	else:
+		info = GameState.LEVELS[GameState.current_level]
+		level = load(info.script).new()
 	level.name = "Level"
 	level.marble = marble
 	add_child(level)
@@ -102,7 +112,10 @@ func _ready() -> void:
 	)
 
 	time_left = info.time
-	level_label.text = tr("HUD_RACE_FMT" if race else "HUD_LEVEL_FMT") % [GameState.current_level + 1, tr(info.name)]
+	if custom:
+		level_label.text = _level_title()
+	else:
+		level_label.text = tr("HUD_RACE_FMT" if race else "HUD_LEVEL_FMT") % [GameState.current_level + 1, _level_title()]
 	calibrate_button.text = tr("RECALIBRATE")
 
 	marble.camera = camera
@@ -136,11 +149,14 @@ func _ready() -> void:
 	else:
 		var skin := GameState.current_skin()
 		Skins.apply(marble.get_node("Mesh"), skin, Skins.solo_color(skin))
-	if not race and GameState.show_ghost:
+	if not race and not custom and GameState.show_ghost:
 		_ghost = Ghost.load_for(GameState.current_level, (marble.get_node("Mesh") as MeshInstance3D).mesh)
 		if _ghost != null:
 			add_child(_ghost)
-	if not race and GameState.best_times.has(GameState.current_level):
+	if custom:
+		if GameState.custom.get("best", 0.0) > 0.0:
+			_add_record_label(GameState.custom.best)
+	elif not race and GameState.best_times.has(GameState.current_level):
 		_add_record_label(GameState.best_times[GameState.current_level])
 	marble.global_position = respawn_point
 	marble.stop_in_place()
@@ -166,7 +182,7 @@ func _process(delta: float) -> void:
 				if ceili(_countdown) != _last_beep:
 					_last_beep = ceili(_countdown)
 					Audio.play("beep")
-				_show_message("%s\n%d" % [tr(GameState.LEVELS[GameState.current_level].name), ceili(_countdown)], 0.2)
+				_show_message("%s\n%d" % [_level_title(), ceili(_countdown)], 0.2)
 			else:
 				state = State.PLAYING
 				marble.release()
@@ -268,7 +284,7 @@ func _on_joy_connection_changed(_device: int, connected: bool) -> void:
 ## Pista al salir. Nivel 1: los controles (en el PC siempre: ratón, flechas o WASD; en el
 ## móvil solo hasta que lo superas). Otros niveles: su consejo ("tip"), hasta superarlo.
 func _start_hint() -> String:
-	if race:
+	if race or custom:
 		return ""
 	var index := GameState.current_level
 	if index == 0:
@@ -311,7 +327,7 @@ func _notification(what: int) -> void:
 			elif state != State.ENDED or (race and not _race_finished):
 				_pause()
 			elif not race:
-				GameState.go_to_menu()
+				_leave()
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
 			# También en la cuenta atrás: si no, la partida arranca sola mientras no miras.
 			if state in [State.PLAYING, State.COUNTDOWN] and not race:
@@ -432,6 +448,9 @@ func _finish(won: bool) -> void:
 	if race:
 		_finish_race(won)
 		return
+	if custom:
+		_finish_custom(won)
+		return
 	pause_button.disabled = true
 	# La música baja un poco para que se oiga el final (y se lea tranquilo el panel). Vuelve a su
 	# volumen al reintentar, pasar de nivel o ir al menú.
@@ -519,9 +538,9 @@ func _pause() -> void:
 	Audio.duck_music(true)
 	# Nombre del nivel arriba: si vuelves a la app al rato, sabes dónde estabas.
 	var index := GameState.current_level
-	var subtitle := "%d. %s" % [index + 1, tr(GameState.LEVELS[index].name)]
+	var subtitle := _level_title() if custom else "%d. %s" % [index + 1, _level_title()]
 	# Y su consejo, siempre (al salir solo se ve hasta superarlo): por si te atascas.
-	var tip: String = GameState.LEVELS[index].get("tip", "")
+	var tip: String = "" if custom else GameState.LEVELS[index].get("tip", "")
 	if tip != "":
 		subtitle += "
 " + tr(tip)
@@ -529,13 +548,15 @@ func _pause() -> void:
 	if goal != "":
 		subtitle += "
 " + goal
-	_show_overlay(tr("PAUSE"), subtitle, [[tr("RESUME"), _resume], [tr("RESTART_LEVEL"), _restart], [tr("MAIN_MENU"), GameState.go_to_menu]])
+	_show_overlay(tr("PAUSE"), subtitle, [[tr("RESUME"), _resume], [tr("RESTART_LEVEL"), _restart], [_leave_text(), _leave]])
 	_resume_on_cancel()
 
 
 ## Lo que hay que batir en este nivel: récord y tiempo de la siguiente estrella ("" si aún no
 ## hay récord). Lo usan la pausa y la pantalla de tiempo agotado.
 func _goal_text() -> String:
+	if custom:
+		return ""
 	var index := GameState.current_level
 	var goal := ""
 	if GameState.best_times.has(index):
@@ -545,6 +566,83 @@ func _goal_text() -> String:
 		var limits: Array = GameState.LEVELS[index].stars
 		goal += "\n" + tr("NEXT_STAR_FMT") % limits[2 - stars]
 	return goal
+
+
+## Nombre del nivel que se juega (el de un circuito del editor lo ha puesto el jugador: sin traducir).
+func _level_title() -> String:
+	if custom:
+		var name: String = GameState.custom.get("name", "")
+		return name if name != "" else tr("MY_LEVELS")
+	return tr(GameState.LEVELS[GameState.current_level].name)
+
+
+## Salir de la partida: al menú, o al editor si es un circuito hecho con él.
+func _leave() -> void:
+	if not custom:
+		GameState.go_to_menu()
+		return
+	if not GameState.custom_from_editor:
+		GameState.editor_draft = {}
+	GameState.open_editor()
+
+
+func _leave_text() -> String:
+	if not custom:
+		return tr("MAIN_MENU")
+	return tr("BACK_TO_EDITOR") if GameState.custom_from_editor else tr("MY_LEVELS")
+
+
+## Fin de un circuito del editor: sin estrellas, clasificaciones ni logros. Si se estaba
+## probando, queda marcado como superado (y se puede guardar así); si no, se guarda el récord.
+func _finish_custom(won: bool) -> void:
+	pause_button.disabled = true
+	Audio.duck_music(true)
+	var buttons := [[tr("RETRY"), _restart], [_leave_text(), _leave]]
+	if not won:
+		Audio.play("lose")
+		_show_message(tr("TIME_UP"), 1.2)
+		get_tree().create_timer(1.2).timeout.connect(func() -> void:
+			_show_overlay(tr("TIME_UP"), tr("TRY_AGAIN"), buttons)
+		)
+		return
+	Audio.play("win")
+	Audio.vibrate(120)
+	_show_message(tr("GOAL"), 1.3)
+	var previous: float = GameState.custom.get("best", 0.0)
+	var record := previous <= 0.0 or elapsed < previous
+	if record:
+		GameState.custom.best = elapsed
+	GameState.custom.verified = true
+	_store_custom_result()
+	var subtitle := tr("TIME_FMT") % elapsed + "   ·   " + tr("FALLS_FMT") % _respawns
+	if record and previous > 0.0:
+		subtitle += "\n" + tr("NEW_RECORD") + "  (%+.2f)" % (elapsed - previous)
+	elif previous > 0.0:
+		subtitle += "\n" + tr("RECORD_FMT") % previous
+	if GameState.custom_from_editor:
+		subtitle += "\n" + tr("LEVEL_VERIFIED")
+	get_tree().create_timer(1.4).timeout.connect(func() -> void:
+		_show_overlay(tr("LEVEL_CLEARED"), subtitle, buttons)
+	)
+
+
+## Guarda "superado" y el récord: en el borrador del editor si se estaba probando, o en la
+## lista de circuitos guardados si se jugaba desde ella (si sigue siendo el mismo circuito).
+func _store_custom_result() -> void:
+	if GameState.custom_from_editor:
+		var draft: Dictionary = GameState.editor_draft
+		if draft.has("data"):
+			draft.data.verified = true
+			draft.data.best = GameState.custom.best
+			draft.dirty = true
+		return
+	var levels := CustomLevel.load_all()
+	var index: int = GameState.custom.get("index", -1)
+	if index < 0 or index >= levels.size() or levels[index].pieces != GameState.custom.pieces:
+		return
+	levels[index].verified = true
+	levels[index].best = GameState.custom.best
+	CustomLevel.save_all(levels)
 
 
 func _resume() -> void:

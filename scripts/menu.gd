@@ -265,6 +265,13 @@ func _build_levels() -> Control:
 	title_row.add_child(star)
 	_stars_total = UI.label("", 34, UI.C_STAR)
 	title_row.add_child(_stars_total)
+	# Editor de circuitos (Mis circuitos), junto al título: abajo ya no cabe otro botón.
+	title_row.add_child(UI.spacer(0))
+	var create := UI.button(tr("CREATE_LEVELS"), _open_editor, 240.0)
+	create.custom_minimum_size.y = 64
+	create.theme_type_variation = UI.SECONDARY
+	create.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(create)
 	box.add_child(title_row)
 	_level_grid = GridContainer.new()
 	_level_grid.columns = 3
@@ -285,6 +292,11 @@ func _build_levels() -> Control:
 	bottom_row.add_child(_achievements_button)
 	box.add_child(bottom_row)
 	return box.get_parent()
+
+
+func _open_editor() -> void:
+	GameState.editor_draft = {}
+	GameState.open_editor()
 
 
 ## Elige de qué nivel ver la clasificación mundial (se abre la pantalla del sistema).

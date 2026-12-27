@@ -41,6 +41,9 @@ func _ready() -> void:
 	await _check_loop_routes()
 	await _check_overlay_fits()
 	await _check_menu_fits()
+	_check_custom_layout()
+	await _check_editor()
+	await _check_custom_game()
 	for i in GameState.LEVELS.size():
 		# Estrellas con sentido: 3 estrellas exige menos tiempo que 2, y ambas caben en el límite.
 		var info: Dictionary = GameState.LEVELS[i]
@@ -54,6 +57,161 @@ func _ready() -> void:
 		for failure in _failures:
 			print("SMOKE FAIL ", failure)
 	get_tree().quit(0 if _failures.is_empty() else 1)
+
+
+## Circuitos del editor: las piezas encajan, se detecta lo que choca y lo leído del disco se revisa.
+func _check_custom_layout() -> void:
+	var p := func(types: Array) -> Array:
+		return types.map(func(t: String) -> Dictionary: return {t = t, o = ""})
+	# Recta y cuatro curvas a la derecha: la cuarta vuelve a la casilla de la recta.
+	var loop := CustomLevel.layout(p.call(["straight", "right", "right", "right", "right"]))
+	_expect(loop.clash == 4, "circuito: cuatro curvas a la derecha deben chocar en la 4.ª (sale %d)" % loop.clash)
+	# Tres curvas: la meta caería sobre la recta.
+	var three := CustomLevel.layout(p.call(["straight", "right", "right", "right"]))
+	_expect(three.clash == 4, "circuito: con tres curvas la meta debe chocar (sale %d)" % three.clash)
+	# Bajando lo bastante se puede pasar por debajo de otra parte del circuito.
+	var under := CustomLevel.layout(p.call(["straight", "right", "down", "right", "down", "right", "down"]))
+	_expect(under.clash == -1, "circuito: pasar por debajo bajando 4,5 m debe caber (choca %d)" % under.clash)
+	var flat := CustomLevel.layout(p.call(["straight", "right", "down", "right", "right", "right"]))
+	_expect(flat.clash >= 0, "circuito: pasar 1,5 m por debajo no debe caber")
+	# Las piezas encajan: cada una empieza donde acaba la anterior y la meta detrás de la última.
+	var all := CustomLevel.layout(p.call(CustomLevel.PIECES))
+	var entry := Vector3(0, 0, -3)
+	for tile: Dictionary in all.tiles:
+		_expect(tile.entry.is_equal_approx(entry), "circuito: %s empieza en %s y no en %s" % [tile.t, tile.entry, entry])
+		entry = tile.center + CustomLevel.DIRS[tile.out_dir] * (CustomLevel.TILE / 2.0)
+		entry.y = tile.y_out
+	_expect(all.goal.center.is_equal_approx(entry + CustomLevel.DIRS[all.goal.dir] * (CustomLevel.TILE / 2.0)),
+		"circuito: la meta no va detrás de la última pieza")
+	# Lo leído del disco: basura fuera, obstáculos que no caben quitados, nombre recortado.
+	_expect(CustomLevel.sanitize_list("hola").is_empty() and CustomLevel.sanitize_list([1, null, "x"]).is_empty(),
+		"circuito: datos basura no dan circuitos")
+	var clean := CustomLevel.sanitize({name = "x".repeat(80), pieces = [{t = "down", o = "chaser"}, {t = "lava", o = ""},
+		{t = "straight", o = "bumper"}, 7], verified = true, best = -3})
+	_expect(clean.name.length() == CustomLevel.MAX_NAME and clean.pieces == [{t = "down", o = ""}, {t = "straight", o = "bumper"}]
+		and clean.verified and clean.best == 0.0, "circuito: mal revisado %s" % [clean])
+	var many := []
+	for i in CustomLevel.MAX_PIECES + 10:
+		many.append({t = "straight", o = ""})
+	_expect(CustomLevel.sanitize({pieces = many}).pieces.size() == CustomLevel.MAX_PIECES, "circuito: no recorta las piezas de más")
+	# Un circuito que choca consigo mismo no puede quedar como superado.
+	_expect(not CustomLevel.sanitize({pieces = p.call(["straight", "right", "right", "right"]), verified = true}).verified,
+		"circuito: uno que choca no puede estar superado")
+	# Guardar y leer da lo mismo (JSON: los números vuelven como float).
+	var saved := [CustomLevel.sanitize({name = "A", pieces = p.call(["straight", "left"]), verified = true, best = 12.5})]
+	_expect(CustomLevel.sanitize_list(JSON.parse_string(JSON.stringify(saved))) == saved, "circuito: guardar y leer no coincide")
+
+
+## Editor: lista vacía, crear un circuito pieza a pieza, obstáculos, deshacer y que todo quepa.
+func _check_editor() -> void:
+	var editor: Node = load("res://scenes/editor.tscn").instantiate()
+	add_child(editor)
+	await get_tree().process_frame
+	editor._levels = []
+	editor._show_list()
+	_expect(editor._list_screen.visible and not editor._edit_screen.visible, "editor: no empieza en la lista")
+	editor._new_level()
+	_expect(editor._edit_screen.visible and editor._data.pieces.is_empty() and editor._dirty, "editor: Nuevo circuito no abre el editor")
+	for piece: String in CustomLevel.PIECES:
+		editor._add_piece(piece)
+	_expect(editor._data.pieces.size() == CustomLevel.PIECES.size(), "editor: no añade todas las piezas (%d)" % editor._data.pieces.size())
+	# Hielo al final: admite bola de acero pero no hay seta en una bajada.
+	editor._set_obstacle("chaser")
+	_expect(editor._data.pieces.back().o == "chaser" and editor._obstacle_buttons["chaser"].button_pressed,
+		"editor: no pone la bola de acero")
+	editor._undo()
+	editor._undo()
+	editor._add_piece("down")
+	editor._set_obstacle("bumper")
+	_expect(editor._data.pieces.back().o == "", "editor: deja poner una seta en una bajada")
+	_expect(editor._obstacle_buttons["bumper"].disabled and not editor._obstacle_buttons["wind"].disabled,
+		"editor: botones de obstáculos mal activados en una bajada")
+	# Lo que choca no se añade (dar la vuelta sobre sí mismo).
+	var before: int = editor._data.pieces.size()
+	for i in 4:
+		editor._add_piece("right")
+	_expect(editor._data.pieces.size() < before + 4 and CustomLevel.layout(editor._data.pieces).clash == -1,
+		"editor: añade piezas que chocan")
+	_expect(editor._preview != null and editor._preview.goal_center != Vector3.ZERO, "editor: la vista previa no tiene meta")
+	# Cambiar piezas quita el "superado".
+	editor._data.verified = true
+	editor._add_piece("straight")
+	_expect(not editor._data.verified, "editor: cambiar piezas no quita el superado")
+	# Salir con cambios pide pulsar dos veces.
+	editor._on_exit_pressed()
+	_expect(editor._edit_screen.visible, "editor: sale sin avisar de los cambios sin guardar")
+	editor._on_exit_pressed()
+	_expect(editor._list_screen.visible, "editor: no sale al pulsar Salir dos veces")
+	# Todo cabe en 1280x720 en todos los idiomas (lista llena y editor).
+	editor._levels = []
+	for i in 6:
+		editor._levels.append({name = "W".repeat(CustomLevel.MAX_NAME), pieces = [], verified = i % 2 == 0, best = 123.4})
+	for locale in TranslationServer.get_loaded_locales():
+		TranslationServer.set_locale(locale)
+		editor.free()
+		editor = load("res://scenes/editor.tscn").instantiate()
+		add_child(editor)
+		editor._levels = []
+		for i in 6:
+			editor._levels.append({name = "W".repeat(CustomLevel.MAX_NAME), pieces = [], verified = i % 2 == 0, best = 123.4})
+		editor._show_list()
+		await get_tree().process_frame
+		var list_need: Vector2 = editor._list_screen.get_child(0).get_combined_minimum_size()
+		_expect(list_need.x <= 1280.0 and list_need.y <= 720.0, "editor: la lista (%s) mide %s y no cabe" % [locale, list_need])
+		editor._open_edit({name = "W".repeat(CustomLevel.MAX_NAME), pieces = [{t = "straight", o = ""}], verified = true, best = 99.9}, 0, true)
+		await get_tree().process_frame
+		for bar: Control in editor._edit_screen.get_children():
+			var need := bar.get_combined_minimum_size()
+			_expect(need.x <= 1248.0, "editor: una barra (%s) mide %s y no cabe" % [locale, need])
+	GameState.apply_language()
+	editor.queue_free()
+	await get_tree().process_frame
+
+
+## Jugar un circuito del editor: se construye, la canica espera apoyada en la salida, la pausa
+## lleva al editor y al ganar queda superado en el borrador del editor.
+func _check_custom_game() -> void:
+	var pieces := []
+	for spec in [["straight", "bumper"], ["right", "spinner"], ["down", "wind"], ["left", ""], ["bridge", "boost"], ["ice", "chaser"], ["up", ""]]:
+		pieces.append({t = spec[0], o = spec[1]})
+	var data := {name = "Prueba", pieces = pieces, verified = false, best = 0.0}
+	GameState.editor_draft = {data = data, index = -1, dirty = false}
+	GameState.custom = data.duplicate(true)
+	GameState.custom_from_editor = true
+	var game: Node = GAME_SCENE.instantiate()
+	add_child(game)
+	var frames := 0
+	while game.state != game.State.PLAYING and frames < 400:
+		await get_tree().physics_frame
+		frames += 1
+	for _i in FRAMES_AFTER_GO:
+		await get_tree().physics_frame
+	var marble: Marble = game.marble
+	_expect(game.custom and game.level is CustomLevel, "circuito: la partida no carga el circuito")
+	_expect(game.level_label.text == "Prueba" and game._goal_text() == "" and game._start_hint() == "",
+		"circuito: cabecera, objetivo o pista de nivel normal (%s)" % game.level_label.text)
+	_expect(is_equal_approx(game.time_left + game.elapsed, CustomLevel.time_for(data)), "circuito: tiempo límite mal puesto")
+	_expect(marble.is_grounded() and marble.global_position.distance_to(game.level.spawn_point) < 3.0,
+		"circuito: la canica no espera apoyada en la salida (%s)" % marble.global_position)
+	_expect(game.level.chasers.size() == 1 and game.level.goal_center.distance_to(game.level.spawn_point) > 10.0,
+		"circuito: falta la bola de acero o la meta")
+	game._pause()
+	var pause_texts := _texts(game._overlay)
+	_expect(pause_texts.has(tr("BACK_TO_EDITOR")) and not pause_texts.has(tr("MAIN_MENU")), "circuito: la pausa no lleva al editor: %s" % [pause_texts])
+	game._resume()
+	var unlocked_before := GameState.unlocked
+	var times_before: Dictionary = GameState.best_times.duplicate()
+	game.elapsed = 21.5
+	game._finish(true)
+	_expect(GameState.editor_draft.data.verified and GameState.editor_draft.data.best == 21.5 and GameState.editor_draft.dirty,
+		"circuito: ganar probándolo no lo marca como superado")
+	_expect(GameState.unlocked == unlocked_before and GameState.best_times == times_before, "circuito: ganar cambia el progreso del juego")
+	game.queue_free()
+	await get_tree().process_frame
+	GameState.custom = {}
+	GameState.editor_draft = {}
+	get_tree().paused = false
+	Audio.duck_music(false)
 
 
 ## La pantalla de fin de nivel más cargada (4 botones, estrellas y 3 líneas) cabe en 1280x720,
