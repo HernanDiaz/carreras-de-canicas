@@ -34,7 +34,7 @@ const TOWER_RISE := 4.0
 const LOOP_RADIUS := 2.3
 ## Velocidad a la que el acelerador de antes del looping pone la canica (la justa para subir,
 ## llegues como llegues).
-const LOOP_SPEED := 13.0
+const LOOP_SPEED := 14.0
 ## Lo que tarda en dar la vuelta desde el acelerador (sin mando mientras tanto).
 const LOOP_RIDE := 1.3
 const SAVE_PATH := "user://circuitos.json"
@@ -246,16 +246,22 @@ func _build_tile(tile: Dictionary, index: int) -> void:
 				for l in [-1.0, 1.0]:
 					add_crumble(center + forward * f + side * l, Vector3(1.95, 0.6, 1.95))
 		"trapdoor":
-			add_trapdoor(center, square, 3.0, 1.0, 0.37 * index)
+			# Cada trampilla se cierra 1 s después que la anterior (lo que se tarda en cruzar una
+			# casilla): si hay varias seguidas y entras en la primera recién cerrada, pasas todas.
+			add_trapdoor(center, square, 3.0, 1.0, -index / 3.0)
 		"seesaw":
 			add_seesaw(center, _oriented(TILE, 0.5, 2.4, along_x), forward, 25.0, 2.6, 0.29 * index)
 		"turntable":
 			add_turntable(center, TILE / 2.0, 40.0 if index % 2 == 0 else -40.0)
 		"moving":
-			# Va y viene entre las dos casillas: hay que esperarla y bajarse a tiempo.
-			add_moving_platform(cells[0], cells[1], square, 6.0, 0.23 * index)
+			# Va y viene entre las dos casillas: hay que esperarla y bajarse a tiempo. Cada una va
+			# medio ciclo por detrás de la anterior: si hay dos seguidas, cuando una llega al
+			# final la siguiente la está esperando.
+			add_moving_platform(cells[0], cells[1], square, 6.0, 0.5 * index)
 		"jump":
-			add_platform(cells[0], square)
+			# Se reaparece detrás del lanzador (no encima): si después hay una trampilla o una
+			# plataforma móvil, hay que poder esperar el momento antes de saltar.
+			add_platform(cells[0], square, S_FLOOR, -forward * 1.4)
 			_add_rail(cells[0], (tile.dir + 1) % 4)
 			_add_rail(cells[0], (tile.dir + 3) % 4)
 			_add_launcher(cells[0] + forward * 0.6, forward)
@@ -379,12 +385,14 @@ func _add_fence(base: Vector3, radius: float, height: float, open_angle: float, 
 
 
 ## Torre: un ascensor en una caja de paredes altas sube hasta lo alto de la torre de delante.
-## Si llegas cuando está arriba, caes por el hueco: hay que esperarlo.
-func _add_tower(tile: Dictionary, index: int) -> void:
+## Espera abajo; cuando te subes, sube, y arriba espera a que te bajes. Mientras no está abajo,
+## una barrera cierra la entrada: no se puede caer por el hueco por llegar a destiempo.
+func _add_tower(tile: Dictionary, _index: int) -> void:
 	var forward: Vector3 = DIRS[tile.dir]
 	var side: Vector3 = tile.side
 	var along_x := absf(forward.x) > 0.5
 	var cells: Array = tile.cells
+	var entry: Vector3 = tile.entry
 	var top: Vector3 = cells[1]
 	top.y = tile.y_out
 	add_platform(top, Vector3(TILE, THICKNESS, TILE), S_TOWER)
@@ -392,8 +400,61 @@ func _add_tower(tile: Dictionary, index: int) -> void:
 	for s in [-1.0, 1.0]:
 		add_block(cells[0] + side * (s * (TILE / 2.0 - 0.2)) + Vector3.UP * (TOWER_RISE + 0.6),
 			_oriented(TILE, TOWER_RISE + 1.6, 0.4, along_x), S_WALL)
-	var lift := _oriented(TILE - 0.2, 0.6, TILE - 0.9, along_x)
-	add_moving_platform(cells[0], cells[0] + Vector3.UP * TOWER_RISE, lift, 6.0, 0.21 * index)
+	# Ascensor: de 0,35 m de la entrada hasta casi la torre (delante de la barrera).
+	var lift_length := TILE - 0.45
+	var lift_width := TILE - 0.9
+	var lift_size := _oriented(lift_length, 0.6, lift_width, along_x)
+	var lift_top := entry + forward * (0.35 + lift_length / 2.0)
+	var lift := AnimatableBody3D.new()
+	lift.position = lift_top - Vector3(0, 0.3, 0)
+	_add_box(lift, lift_size, S_MOVER)
+	add_child(lift)
+	# Barrera a la entrada: escondida bajo el suelo mientras el ascensor está abajo.
+	var gate_size := _oriented(0.3, 1.0, TILE - 0.8, along_x)
+	var gate_down := entry + forward * 0.15 + Vector3.DOWN * 0.6
+	var gate := AnimatableBody3D.new()
+	gate.position = gate_down - Vector3(0, 0.5, 0)
+	_add_box(gate, gate_size, S_HAZARD)
+	add_child(gate)
+	var state := {mode = "bottom", k = 0.0, timer = 0.0, gate = 0.0, last = lift.position}
+	_animators.append(func(_t: float) -> void:
+		var dt := 1.0 / Engine.physics_ticks_per_second
+		var on_board := false
+		if marble != null and not marble.freeze:
+			var rel: Vector3 = marble.global_position - (lift.position + Vector3(0, 0.3, 0))
+			on_board = absf(rel.dot(forward)) < lift_length / 2.0 and absf(rel.dot(side)) < lift_width / 2.0 				and rel.y > 0.0 and rel.y < 1.3
+		match state.mode:
+			"bottom":
+				# Sube cuando llevas un momento encima y del todo dentro (lejos de la barrera).
+				var inside := on_board and (marble.global_position - entry).dot(forward) > 1.0
+				state.timer = state.timer + dt if inside else 0.0
+				if state.timer > 0.4:
+					state.mode = "up"
+			"up":
+				state.k = minf(state.k + dt / 2.0, 1.0)
+				if state.k >= 1.0:
+					state.mode = "top"
+					state.timer = 0.0
+			"top":
+				# Espera a que te bajes (o un rato, si te quedas encima sin moverte).
+				state.timer += dt
+				if (not on_board and state.timer > 1.0) or state.timer > 6.0:
+					state.mode = "down"
+			"down":
+				state.k = maxf(state.k - dt / 2.0, 0.0)
+				if state.k <= 0.0:
+					state.mode = "bottom"
+					state.timer = 0.0
+		var pos: Vector3 = lift_top - Vector3(0, 0.3, 0) + Vector3.UP * (TOWER_RISE * smoothstep(0.0, 1.0, state.k))
+		lift.set_meta("velocity", (pos - state.last) / dt)
+		lift.position = pos
+		state.last = pos
+		# La barrera sube en cuanto el ascensor se va y baja cuando vuelve.
+		var closed := 0.0 if state.mode == "bottom" else 1.0
+		state.gate = move_toward(state.gate, closed, dt * 4.0)
+		gate.position = gate_down - Vector3(0, 0.5, 0) + Vector3.UP * (1.6 * state.gate)
+		gate.visible = state.gate > 0.01
+	)
 
 
 ## Tamaño de una pieza alargada (largo en el sentido de avance, ancho de lado) según hacia dónde va.
@@ -447,7 +508,8 @@ func _add_loop_booster(floor_pos: Vector3, forward: Vector3, side: Vector3) -> v
 	pad.mesh = mesh
 	pad.transform = Transform3D(Basis.looking_at(forward), floor_pos + Vector3(0, 0.05, 0))
 	add_child(pad)
-	var area := _add_area(floor_pos + Vector3(0, 0.8, 0), _oriented(2.0, 1.6, 3.6, absf(forward.x) > 0.5))
+	# La zona llega hasta el fondo del rizo: si no subes y te quedas ahí, te vuelve a lanzar.
+	var area := _add_area(floor_pos + forward * 1.1 + Vector3(0, 0.8, 0), _oriented(4.2, 1.6, 3.6, absf(forward.x) > 0.5))
 	# Se mira en cada paso (no solo al entrar): llegue botando o vuelva rodando hacia atrás
 	# desde el rizo, en cuanto la toca sale lanzada otra vez.
 	_animators.append(func(_t: float) -> void:
