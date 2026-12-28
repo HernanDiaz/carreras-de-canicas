@@ -9,7 +9,7 @@ func build() -> void:
 	add_start()
 
 	# Arranque con acelerador hasta el borde
-	add_platform(Vector3(0, 0, -8), Vector3(6, 2, 6))
+	add_platform(Vector3(0, 0, -7), Vector3(6, 2, 8))
 	add_boost(Vector3(0, 0, -9), Vector3.FORWARD, 6.0)
 
 	# Gran bajada en tobogán con curvas. Empieza curvándose poco a poco (como cae la canica
