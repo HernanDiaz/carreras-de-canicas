@@ -227,7 +227,18 @@ func _build_main() -> Control:
 	_continue_button = UI.button("", func() -> void: GameState.play(GameState.suggested_level()))
 	box.add_child(_continue_button)
 	box.add_child(UI.button(tr("MENU_PLAY"), func() -> void: _show("levels")))
-	box.add_child(UI.button(tr("MENU_WIFI"), func() -> void: _show("multi")))
+	# Carrera Wi‑Fi y el editor de circuitos en la misma fila: el editor se ve desde la portada
+	# sin que el menú crezca.
+	var modes := HBoxContainer.new()
+	modes.alignment = BoxContainer.ALIGNMENT_CENTER
+	modes.add_theme_constant_override("separation", 16)
+	box.add_child(modes)
+	var wifi := UI.button(tr("MENU_WIFI"), func() -> void: _show("multi"), 282.0)
+	wifi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	modes.add_child(wifi)
+	var create := UI.button(tr("CREATE_LEVELS"), _open_editor, 282.0)
+	create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	modes.add_child(create)
 	# Opciones y Salir en una fila, para que el menú (con Continuar) quepa en 720 px de alto.
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
