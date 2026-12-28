@@ -106,12 +106,28 @@ func build() -> void:
 	add_goal(goal.center)
 
 
-## Tiempo límite: más casillas, más tiempo.
+## Segundos que da cada pieza para el tiempo límite (las que no están, PIECE_TIME_DEFAULT).
+## Son unas dos veces lo que tarda el piloto automático de tools/piece_drive yendo con calma,
+## más lo que hay que esperar: el ascensor de la torre, las plataformas móviles, las
+## trampillas o el hueco entre barriles.
+const PIECE_TIME_DEFAULT := 4.0
+const PIECE_TIME := {
+	"bank_left": 7.0, "bank_right": 7.0, "seesaw": 5.0, "turntable": 5.0,
+	"trapdoor": 8.0, "moving": 14.0, "jump": 6.0, "barrels": 14.0,
+	"loop": 7.0, "spiral": 12.0, "chute": 7.0, "funnel": 8.0, "catapult": 9.0, "tower": 13.0,
+}
+## Segundos de más por obstáculo: casi todos obligan a esperar el momento de pasar.
+const OBSTACLE_TIME_DEFAULT := 2.0
+const OBSTACLE_TIME := {"": 0.0, "boost": 0.0, "acid": 1.0, "wind": 1.0}
+
+
+## Tiempo límite: la suma de lo que da cada pieza y cada obstáculo, más un margen fijo.
 static func time_for(level_data: Dictionary) -> float:
-	var cells := 0
+	var total := 20.0
 	for piece: Dictionary in level_data.get("pieces", []):
-		cells += INFO.get(piece.t, {}).get("len", 1)
-	return clampf(20.0 + 4.0 * cells, 30.0, 300.0)
+		total += PIECE_TIME.get(piece.t, PIECE_TIME_DEFAULT)
+		total += OBSTACLE_TIME.get(piece.get("o", ""), OBSTACLE_TIME_DEFAULT)
+	return clampf(total, 30.0, 300.0)
 
 
 static func allows(piece: String, obstacle: String) -> bool:

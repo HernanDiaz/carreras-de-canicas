@@ -34,6 +34,8 @@ var _pause := 0.0
 ## Punto hacia el que ya ha arrancado (no vuelve a esperar por él).
 var _committed := -1
 var _rng := RandomNumberGenerator.new()
+## El menor margen (parte del tiempo límite que sobra) entre los circuitos que llegan.
+var _tightest := 1.0
 
 
 func _ready() -> void:
@@ -58,6 +60,8 @@ func _ready() -> void:
 			results.append("RESUMEN %s: %d de %d llegan, %d caídas en total" % [arg, ok, courses.size(), falls])
 			results.append("RESUMEN   caídas por pieza: %s" % [_sorted(_falls_by_piece)])
 			results.append("RESUMEN   sin llegar, atascado en: %s" % [_sorted(_stuck_by_piece)])
+			results.append("RESUMEN   margen mínimo de tiempo: %.0f %%" % [_tightest * 100.0])
+			_tightest = 1.0
 			continue
 		if "," in arg:
 			var spec := arg
@@ -193,7 +197,10 @@ func _drive_course(pieces: Array, title: String, lane: float, wait: float, speed
 		var where := _point_tiles[mini(_point, _point_tiles.size() - 1)]
 		var kind := where.get_slice(":", 1) if ":" in where else where
 		_stuck_by_piece[kind] = _stuck_by_piece.get(kind, 0) + 1
-	var line := "CIRCUITO %-10s %s  %.1f s  caídas %d" % [title, "OK  " if won else "FALLA", _game.elapsed, _game._respawns]
+	var limit := CustomLevel.time_for(GameState.custom)
+	var line := "CIRCUITO %-10s %s  %.1f s de %.0f  caídas %d" % [title, "OK  " if won else "FALLA", _game.elapsed, limit, _game._respawns]
+	if won:
+		_tightest = minf(_tightest, (limit - _game.elapsed) / limit)
 	if not course_falls.is_empty():
 		line += "  [%s]" % _sorted(course_falls)
 	if not won:
