@@ -43,6 +43,8 @@ var tilt_simulator: TiltSimulator
 ## Joystick táctil (opción): si está, manda él y no se lee el sensor.
 var touch_stick: TouchStick
 var controls_enabled := false
+## Segundos que la canica va "sobre raíles" sin hacer caso del mando (p. ej. dentro de un looping).
+var rail_time := 0.0
 
 var _neutral := Vector3.ZERO
 var _input := Vector2.ZERO
@@ -289,7 +291,8 @@ func _physics_process(delta: float) -> void:
 		apply_central_force(relative * mass * _ground_grip)
 	if _grounded and _ground_push != Vector3.ZERO:
 		apply_central_force(_ground_push * mass)
-	var target := _read_input() if controls_enabled else Vector2.ZERO
+	rail_time = maxf(rail_time - delta, 0.0)
+	var target := _read_input() if controls_enabled and rail_time <= 0.0 else Vector2.ZERO
 	_input = _input.lerp(target, 1.0 - exp(-input_smoothing * delta))
 	if _input.length() < 0.01 or camera == null:
 		return

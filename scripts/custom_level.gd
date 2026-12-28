@@ -26,13 +26,17 @@ const JUMP_UP := 6.0
 ## Lo que baja la espiral y el tobogán, y lo que baja el embudo hasta el tobogán de debajo.
 const SPIRAL_DROP := 3.0
 const FUNNEL_DROP := 6.0
+const FUNNEL_RADIUS := 3.5
 ## Lo que sube la catapulta y la torre (con su ascensor).
 const CATAPULT_RISE := 2.0
 const TOWER_RISE := 4.0
 ## Radio del looping y de la espiral.
 const LOOP_RADIUS := 2.3
-## Empujón del acelerador que va antes del looping.
-const LOOP_BOOST := 8.0
+## Velocidad a la que el acelerador de antes del looping pone la canica (la justa para subir,
+## llegues como llegues).
+const LOOP_SPEED := 13.0
+## Lo que tarda en dar la vuelta desde el acelerador (sin mando mientras tanto).
+const LOOP_RIDE := 1.3
 const SAVE_PATH := "user://circuitos.json"
 
 ## Cómo es cada pieza: `len` casillas de largo, `turn` (-1 izquierda, 1 derecha), `rise` lo que
@@ -49,8 +53,8 @@ const INFO := {
 	"moving": {len = 2}, "jump": {len = 2, high = 2.5}, "barrels": {len = 2, rise = 2.0 * RISE, high = 1.2},
 	"loop": {len = 2, wide = true, shift = 1, high = 2.0 * LOOP_RADIUS + 1.0},
 	"spiral": {len = 2, wide = true, rise = -SPIRAL_DROP, high = 1.0},
-	"chute": {len = 2, wide = true, shift = 1, rise = -SPIRAL_DROP, high = 1.0},
-	"funnel": {len = 2, wide = true, shift = 1, rise = -FUNNEL_DROP, high = 0.5},
+	"chute": {len = 2, wide = true, shift = 1, rise = -SPIRAL_DROP, high = 1.8},
+	"funnel": {len = 2, wide = true, shift = 1, rise = -FUNNEL_DROP, high = 0.8},
 	"catapult": {len = 3, rise = CATAPULT_RISE, high = 3.5},
 	"tower": {len = 2, rise = TOWER_RISE, high = 0.6},
 }
@@ -94,8 +98,11 @@ func build() -> void:
 		_build_tile(plan.tiles[i], i)
 	var goal: Dictionary = plan.goal
 	add_platform(goal.center, Vector3(TILE, THICKNESS, TILE))
-	# Barandilla al fondo de la meta: llegar con prisa no te tira.
-	_add_rail(goal.center, goal.dir)
+	# Pared al fondo de la meta, más alta que una barandilla: aunque llegues lanzado (al salir
+	# de un looping vas a 12 m/s) no te tira.
+	var back: Vector3 = DIRS[goal.dir]
+	add_block(goal.center + back * (TILE / 2.0 - 0.2) + Vector3.UP * 1.4,
+		_oriented(0.4, 1.4, TILE, absf(back.x) > 0.5), S_WALL)
 	add_goal(goal.center)
 
 
@@ -256,13 +263,18 @@ func _build_tile(tile: Dictionary, index: int) -> void:
 			add_ramp(entry, exit, TILE, S_RAMP, THICKNESS)
 			add_barrels(exit, entry, TILE, 3.0, 2.6, 0.3 * index, true, 2)
 		"loop":
-			# Hace falta velocidad para llegar arriba: un acelerador antes del rizo.
-			add_loop(entry, forward, LOOP_RADIUS, 2.8, TILE, TILE, 0.9)
-			add_boost(entry + forward * 1.6 + Vector3.UP * 0.02, forward, LOOP_BOOST, Vector2(2.4, 2.0))
+			# Hace falta velocidad para llegar arriba: un acelerador antes del rizo. Debajo de la
+			# entrada, una plataforma de toda la anchura: si no subes, vuelves a probar desde aquí.
+			add_platform(cells[0] + Vector3.DOWN * 0.02, square, S_FLOOR, -forward * 1.6)
+			# Un pelo más alto que lo de alrededor: a la salida, que va deprisa, la canica cae a la
+			# pieza siguiente en vez de chocar con su canto (y salir volando).
+			add_loop(entry + Vector3.UP * 0.03, forward, LOOP_RADIUS, 3.6, TILE, TILE, 0.9)
+			_add_loop_booster(entry + forward * 1.4, forward, side)
 		"spiral":
 			add_spiral(entry, forward, LOOP_RADIUS, 1.0, SPIRAL_DROP, true, TILE, 2.8)
 		"chute":
-			add_chute(PackedVector3Array(chute_points(tile)), 2.8, 1.0)
+			# Paredes altas: la S es cerrada y, si llegas lanzado, te subirías por ellas.
+			add_chute(PackedVector3Array(chute_points(tile)), 2.8, 1.8)
 		"funnel":
 			_add_funnel(tile)
 		"catapult":
@@ -315,11 +327,55 @@ func _add_funnel(tile: Dictionary) -> void:
 	var entry: Vector3 = tile.entry
 	add_block(entry + forward * 0.7, _oriented(1.4, THICKNESS, 3.0, along_x), S_FLOOR)
 	var center := funnel_center(tile)
-	add_funnel(center + Vector3.DOWN, 3.5, 1.0, 2.5, 0.8)
+	add_funnel(center + Vector3.DOWN, FUNNEL_RADIUS, 1.0, 2.5, 0.8)
+	# Valla alta de cristal por todo el borde menos por donde se entra: aunque llegues deprisa,
+	# no sales volando por el otro lado.
+	var toward_entry := entry + forward * 1.1 - center
+	toward_entry.y = 0.0
+	_add_fence(center + Vector3.DOWN * 0.2, FUNNEL_RADIUS, 1.9, atan2(toward_entry.x, toward_entry.z), deg_to_rad(50.0))
 	var points := funnel_points(tile)
 	add_chute(PackedVector3Array(points), 3.0, 1.5)
 	# Tope detrás de donde cae la canica, para que no se salga hacia atrás.
 	add_block(points[0] - forward * 0.2 + Vector3.UP * 1.5, _oriented(0.4, 2.0, 3.4, along_x), S_WALL)
+
+
+## Valla curva de cristal (radio `radius`, desde `base` hasta `height` más arriba) alrededor
+## de `center`, con un hueco de `gap` radianes a cada lado del ángulo `open_angle` (0 es +z).
+func _add_fence(base: Vector3, radius: float, height: float, open_angle: float, gap: float) -> void:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := PackedVector3Array()
+	var steps := 40
+	var span := TAU - 2.0 * gap
+	var up := Vector3.UP * height
+	for k in steps:
+		var a0 := open_angle + gap + span * k / steps
+		var a1 := open_angle + gap + span * (k + 1) / steps
+		var p0 := base + Vector3(sin(a0), 0, cos(a0)) * radius
+		var p1 := base + Vector3(sin(a1), 0, cos(a1)) * radius
+		var inward := -Vector3(sin((a0 + a1) / 2.0), 0, cos((a0 + a1) / 2.0))
+		_add_quad(tool, faces, [p0, p1, p1 + up, p0 + up], inward)
+	var body := StaticBody3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = C_CHUTE_WALL
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass.emission_enabled = true
+	glass.emission = Color(C_CHUTE_WALL, 1.0)
+	glass.emission_energy_multiplier = 0.4
+	glass.roughness = 0.2
+	tool.set_material(glass)
+	var instance := MeshInstance3D.new()
+	instance.mesh = tool.commit()
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(instance)
+	add_child(body)
 
 
 ## Torre: un ascensor en una caja de paredes altas sube hasta lo alto de la torre de delante.
@@ -378,6 +434,34 @@ func _add_launcher(floor_pos: Vector3, forward: Vector3) -> void:
 			if m == marble:
 				Audio.play("launch", -3.0, 1.15)
 				Audio.vibrate(30)
+	)
+
+
+## Acelerador del looping: como el normal, pero en vez de un empujón fijo deja la canica
+## yendo hacia delante a LOOP_SPEED (si iba más deprisa, no la frena).
+func _add_loop_booster(floor_pos: Vector3, forward: Vector3, side: Vector3) -> void:
+	var pad := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(2.4, 0.05, 2.0)
+	mesh.material = _track_material(mesh.size, S_BOOST)
+	pad.mesh = mesh
+	pad.transform = Transform3D(Basis.looking_at(forward), floor_pos + Vector3(0, 0.05, 0))
+	add_child(pad)
+	var area := _add_area(floor_pos + Vector3(0, 0.8, 0), _oriented(2.0, 1.6, 3.6, absf(forward.x) > 0.5))
+	# Se mira en cada paso (no solo al entrar): llegue botando o vuelva rodando hacia atrás
+	# desde el rizo, en cuanto la toca sale lanzada otra vez.
+	_animators.append(func(_t: float) -> void:
+		if marble == null or marble.freeze or not area.overlaps_body(marble):
+			return
+		var v := marble.linear_velocity
+		if v.dot(forward) >= LOOP_SPEED - 0.5:
+			return
+		# En vez de lo que iba de lado, se la lleva hacia el centro: así entra recta en el rizo.
+		var off := (marble.global_position - floor_pos).dot(side)
+		marble.linear_velocity = forward * LOOP_SPEED + Vector3.UP * minf(v.y, 0.0) - side * off * 3.0
+		# Por el rizo va sola, como en una montaña rusa: frenar o torcer ahí solo hace caerse.
+		marble.rail_time = LOOP_RIDE
+		Audio.play("launch", -6.0, 1.3)
 	)
 
 
