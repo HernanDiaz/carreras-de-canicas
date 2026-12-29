@@ -88,7 +88,7 @@ func _ready() -> void:
 	world_environment.environment = _environment
 	UI.fit_safe_area(hud)
 	custom = not GameState.custom.is_empty()
-	race = Net.in_race and not custom
+	race = Net.in_race
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	var info: Dictionary
 	if custom:
@@ -910,7 +910,7 @@ func _on_race_over() -> void:
 	var subtitle := Net.standings_text()
 	if Net.is_host():
 		buttons.append([tr("REMATCH"), func() -> void: Net.start_race()])
-		if GameState.current_level + 1 < GameState.LEVELS.size():
+		if not custom and GameState.current_level + 1 < GameState.LEVELS.size():
 			buttons.append([tr("NEXT_LEVEL"), func() -> void:
 				Net.select_level(GameState.current_level + 1)
 				Net.start_race()

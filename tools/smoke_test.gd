@@ -372,6 +372,8 @@ func _check_menu_fits() -> void:
 		menu._continue_button.text = tr("CONTINUE_FMT") % 9
 		# El aviso más largo de la pantalla de Wi-Fi.
 		menu._net_status.text = tr("NET_VERSION_MISMATCH")
+		# La carrera en un circuito del editor con el nombre más largo posible.
+		menu._lobby_level.text = tr("RACE_CIRCUIT_FMT") % "W".repeat(CustomLevel.MAX_NAME)
 		# Elegir nivel con dos estados: todo bloqueado/sin superar, y todo con récord.
 		var saved := [GameState.best_times.duplicate(), GameState.unlocked]
 		for full in [false, true]:
@@ -747,6 +749,27 @@ func _check_unknown_level() -> void:
 		_failures.append("red: nivel desconocido da %s" % [reasons])
 	if GameState.current_level != level or Net.in_race:
 		_failures.append("red: se intenta cargar un nivel que no existe")
+	# Carrera en un circuito del editor: llega su código y después el índice (tras los niveles).
+	var shared := {name = "Carrera rara", pieces = [{t = "straight", o = ""}, {t = "loop", o = ""}, {t = "right", o = "bumper"}], verified = true, best = 9.9}
+	reasons.clear()
+	Net.left.connect(on_left)
+	Net._use_circuit(CustomLevel.to_code(shared))
+	Net._sync_players({}, GameState.LEVELS.size())
+	if not reasons.is_empty() or Net.level_index != GameState.LEVELS.size() or Net.circuit.get("pieces", []) != shared.pieces:
+		_failures.append("red: no recibe el circuito (%s, %s)" % [reasons, Net.circuit])
+	if not Net.prepare_race(GameState.LEVELS.size()) or GameState.custom.get("pieces", []) != shared.pieces 			or GameState.custom.best != 0.0 or GameState.current_level != level or GameState.custom_from_editor:
+		_failures.append("red: la carrera en el circuito no se prepara bien: %s" % [GameState.custom])
+	# Y al volver a un nivel normal ya no se corre el circuito.
+	if not Net.prepare_race(1) or not GameState.custom.is_empty() or GameState.current_level != 1:
+		_failures.append("red: tras el circuito, un nivel normal sigue llevando el circuito")
+	Net._use_circuit("MR9-xyz")
+	Net.left.disconnect(on_left)
+	if reasons != ["NET_VERSION_MISMATCH"] or not Net.circuit.is_empty():
+		_failures.append("red: un circuito de una versión nueva no avisa: %s" % [reasons])
+	Net.in_race = false
+	Net.level_index = 0
+	GameState.custom = {}
+	GameState.current_level = level
 
 
 ## Clasificaciones de Game Center y Play Juegos: sin repetir ni vacías, como mucho una por nivel

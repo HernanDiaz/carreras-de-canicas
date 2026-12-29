@@ -804,7 +804,9 @@ func _build_lobby() -> Control:
 	level_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_level_prev = UI.button("<", func() -> void: Net.select_level(Net.level_index - 1), 88.0)
 	_lobby_level = UI.label("", 30)
-	_lobby_level.custom_minimum_size.x = 440
+	# Ancho fijo y en dos líneas si hace falta: el nombre de un circuito del editor puede ser largo.
+	_lobby_level.custom_minimum_size.x = 700
+	_lobby_level.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_level_next = UI.button(">", func() -> void: Net.select_level(Net.level_index + 1), 88.0)
 	level_row.add_child(_level_prev)
 	level_row.add_child(_lobby_level)
@@ -851,8 +853,11 @@ func _refresh_lobby() -> void:
 	for i in Net.MAX_PLAYERS - ids.size():
 		_lobby_players.add_child(UI.label("·  " + tr("FREE_SLOT"), 28, UI.C_MUTED))
 
-	var info: Dictionary = GameState.LEVELS[Net.level_index]
-	_lobby_level.text = tr("LEVEL_FMT" if host else "RACE_LEVEL_FMT") % [Net.level_index + 1, tr(info.name)]
+	if Net.is_circuit(Net.level_index):
+		_lobby_level.text = tr("CIRCUIT_FMT" if host else "RACE_CIRCUIT_FMT") % Net.circuit.get("name", "?")
+	else:
+		var info: Dictionary = GameState.LEVELS[Net.level_index]
+		_lobby_level.text = tr("LEVEL_FMT" if host else "RACE_LEVEL_FMT") % [Net.level_index + 1, tr(info.name)]
 	_level_prev.visible = host
 	_level_next.visible = host
 	_start_button.visible = host

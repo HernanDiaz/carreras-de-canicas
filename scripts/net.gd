@@ -3,6 +3,8 @@ extends Node
 ##
 ## Cada móvil simula su propia canica y envía su posición a los demás.
 ## El anfitrión (id 1) elige el nivel, da la salida a la vez a todos y lleva la clasificación.
+## Además de los niveles del juego puede elegir uno de sus circuitos superados del editor: van
+## detrás de los niveles (level_index >= LEVELS.size()) y se envían con su código de compartir.
 
 signal players_changed
 signal games_changed
@@ -32,6 +34,8 @@ const LOAD_TIMEOUT := 8.0
 ## id -> {name, slot, skin} (skin falta si el jugador tiene una versión sin acabados)
 var players := {}
 var level_index := 0
+## Circuito del editor que se corre si level_index es de los de después de los niveles.
+var circuit := {}
 var in_race := false
 ## Clasificación: [{id, name, time}] ordenada; time < 0 = no terminó.
 var standings := []
@@ -45,6 +49,8 @@ var _listener: PacketPeerUDP
 var _loaded := {}
 var _finished := {}
 var _countdown_sent := false
+## Anfitrión: sus circuitos superados, que se pueden elegir después de los niveles.
+var _host_circuits := []
 
 
 func _ready() -> void:
@@ -121,6 +127,8 @@ func host(player_name: String) -> Error:
 	multiplayer.multiplayer_peer = peer
 	players = {1: {name = clean_name(player_name), slot = 0, skin = GameState.current_skin()}}
 	level_index = 0
+	circuit = {}
+	_host_circuits = CustomLevel.load_all().filter(func(d: Dictionary) -> bool: return d.verified)
 	stop_discovery()
 	_beacon = PacketPeerUDP.new()
 	_beacon.set_broadcast_enabled(true)
@@ -145,6 +153,8 @@ func join(ip: String, player_name: String) -> Error:
 func _level_known(level: int) -> bool:
 	if level >= 0 and level < GameState.LEVELS.size():
 		return true
+	if is_circuit(level) and not circuit.is_empty():
+		return true
 	leave()
 	left.emit("NET_VERSION_MISMATCH")
 	return false
@@ -158,8 +168,21 @@ func leave() -> void:
 
 func select_level(index: int) -> void:
 	if is_host():
-		level_index = wrapi(index, 0, GameState.LEVELS.size())
+		level_index = wrapi(index, 0, GameState.LEVELS.size() + _host_circuits.size())
+		circuit = {}
+		if is_circuit(level_index):
+			circuit = race_copy(_host_circuits[level_index - GameState.LEVELS.size()])
 		_sync_to_all()
+
+
+## El índice es uno de los circuitos del editor (van después de los niveles del juego).
+static func is_circuit(index: int) -> bool:
+	return index >= GameState.LEVELS.size()
+
+
+## Lo que se corre de un circuito: sus piezas y su nombre, sin el récord de quien lo guarda.
+static func race_copy(level_data: Dictionary) -> Dictionary:
+	return {name = level_data.name, pieces = level_data.pieces.duplicate(true), verified = false, best = 0.0}
 
 
 ## Direcciones IPv4 de este dispositivo, la más probable primero (para mostrarlas al anfitrión).
@@ -216,6 +239,9 @@ func _free_slot() -> int:
 
 
 func _sync_to_all() -> void:
+	# El circuito, antes que el índice: así al llegar el índice ya se sabe qué circuito es.
+	if is_circuit(level_index):
+		_use_circuit.rpc(CustomLevel.to_code(circuit))
 	_sync_players.rpc(players, level_index)
 	players_changed.emit()
 
@@ -246,6 +272,7 @@ func _reset() -> void:
 	players.clear()
 	standings.clear()
 	in_race = false
+	circuit = {}
 	if _beacon != null:
 		_beacon.close()
 		_beacon = null
@@ -311,14 +338,27 @@ func start_race() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _start_race(level: int) -> void:
-	if not _level_known(level):
+	if not prepare_race(level):
 		return
+	get_tree().paused = false
+	get_tree().change_scene_to_file(GameState.GAME_SCENE)
+
+
+## Deja listo lo que la escena de carrera necesita para `level` (un nivel o el circuito).
+## false si no se conoce (versión distinta): ya se ha salido de la sala avisando.
+func prepare_race(level: int) -> bool:
+	if not _level_known(level):
+		return false
 	level_index = level
 	in_race = true
 	standings.clear()
-	GameState.current_level = level
-	get_tree().paused = false
-	get_tree().change_scene_to_file(GameState.GAME_SCENE)
+	GameState.custom_from_editor = false
+	if is_circuit(level):
+		GameState.custom = race_copy(circuit)
+	else:
+		GameState.custom = {}
+		GameState.current_level = level
+	return true
 
 
 ## La escena de carrera avisa cuando ha cargado; al estar todos, el anfitrión da la salida.
@@ -475,3 +515,16 @@ func _update_skin(skin: int) -> void:
 		return
 	players[id].skin = Skins.valid(skin)
 	_sync_to_all()
+
+
+## Circuito del editor elegido por el anfitrión, con su código de compartir. Es un RPC nuevo
+## y va al final (también por orden alfabético) para no cambiar los demás: una versión de antes
+## lo ignora y, al llegar el índice del circuito, sale de la sala avisando de la versión.
+@rpc("authority", "reliable")
+func _use_circuit(code: String) -> void:
+	var result := CustomLevel.from_code(code)
+	if result.error != "":
+		leave()
+		left.emit("NET_VERSION_MISMATCH")
+		return
+	circuit = race_copy(result.level)
