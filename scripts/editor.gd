@@ -73,6 +73,10 @@ var _tab_buttons := {}
 var _strips := {}
 var _scroll: ScrollContainer
 var _on_last_label: Label
+## Ventana de "¿Añadir el circuito recibido?" (null si no está abierta).
+var _import_overlay: Control
+## Último texto copiado con Compartir (para las pruebas: en modo headless no hay portapapeles).
+var shared_text := ""
 
 @onready var ui_root: Control = $UI/Root
 @onready var pivot: Node3D = $CameraPivot
@@ -94,6 +98,17 @@ func _ready() -> void:
 	_message.offset_right = 600.0
 	_message.offset_top = 110.0
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Con fondo propio, para que se lea aunque quede encima de la lista o de la pista.
+	var message_box := StyleBoxFlat.new()
+	message_box.bg_color = UI.C_PANEL
+	message_box.border_color = UI.C_ACCENT
+	message_box.set_border_width_all(2)
+	message_box.set_corner_radius_all(16)
+	message_box.content_margin_left = 20.0
+	message_box.content_margin_right = 20.0
+	message_box.content_margin_top = 8.0
+	message_box.content_margin_bottom = 8.0
+	_message.add_theme_stylebox_override("normal", message_box)
 	_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_message.visible = false
 	ui_root.add_child(_message)
@@ -109,6 +124,13 @@ func _ready() -> void:
 			_show_message(tr("LEVEL_VERIFIED"))
 	else:
 		_show_list()
+		# Si te acaban de enviar un circuito y has copiado el mensaje, te ofrece añadirlo nada
+		# más entrar. En iOS no: leer el portapapeles sin pedirlo saca un aviso del sistema.
+		if OS.get_name() != "iOS" and DisplayServer.clipboard_has():
+			var clip := DisplayServer.clipboard_get()
+			var found := CustomLevel.from_code(clip)
+			if found.error == "" and CustomLevel.to_code(found.level) != GameState.offered_code:
+				_offer_import(clip, false)
 	_shown_angle = _angle
 	pivot.position = _focus
 	_update_camera(1.0)
@@ -220,13 +242,19 @@ func _rotate_view(step: int) -> void:
 
 
 func _go_back() -> void:
-	if _edit_screen.visible:
+	if _import_overlay != null:
+		_close_import()
+		_show_list()
+	elif _edit_screen.visible:
 		_on_exit_pressed()
 	else:
-		GameState.go_to_menu("levels")
+		GameState.go_to_menu(GameState.editor_back)
 
 
 func _show_message(text: String, seconds := 2.5) -> void:
+	# En la lista, arriba del todo (más abajo taparía el título); editando, bajo la barra de arriba.
+	_message.offset_top = 12.0 if _list_screen.visible else 110.0
+	_message.offset_bottom = _message.offset_top
 	_message.text = text
 	_message.visible = true
 	_message_time = seconds
@@ -263,8 +291,9 @@ func _build_list() -> Control:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
-	row.add_child(UI.button(tr("BACK"), func() -> void: GameState.go_to_menu("levels"), 300.0))
-	_new_button = UI.button(tr("NEW_LEVEL"), _new_level, 380.0)
+	row.add_child(UI.button(tr("BACK"), func() -> void: GameState.go_to_menu(GameState.editor_back), 260.0))
+	row.add_child(UI.button(tr("PASTE_CODE"), func() -> void: _offer_import(DisplayServer.clipboard_get(), true), 300.0))
+	_new_button = UI.button(tr("NEW_LEVEL"), _new_level, 340.0)
 	row.add_child(_new_button)
 	box.add_child(row)
 	return screen
@@ -289,29 +318,45 @@ func _fill_list() -> void:
 		var level_data: Dictionary = _levels[i]
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
+		# Nombre y, debajo, el récord (o si está sin superar, o si te lo han enviado).
+		var texts := VBoxContainer.new()
+		texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		texts.alignment = BoxContainer.ALIGNMENT_CENTER
+		texts.add_theme_constant_override("separation", 0)
+		texts.custom_minimum_size.x = 290
+		row.add_child(texts)
 		var name_label := UI.label(level_data.name, 32)
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_label.clip_text = true
 		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		name_label.custom_minimum_size.x = 260
-		row.add_child(name_label)
-		var status := tr("RECORD_FMT") % level_data.best if level_data.verified else tr("NOT_VERIFIED")
-		var status_label := UI.label(status, 24, UI.C_STAR if level_data.verified else UI.C_MUTED)
-		status_label.custom_minimum_size.x = 200
+		texts.add_child(name_label)
+		var status := tr("NOT_VERIFIED")
+		var status_color := UI.C_MUTED
+		if level_data.verified:
+			status = tr("RECORD_FMT") % level_data.best
+			status_color = UI.C_STAR
+		elif level_data.get("received", false):
+			status = tr("RECEIVED")
+			status_color = UI.C_ACCENT
+		var status_label := UI.label(status, 22, status_color)
+		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		status_label.clip_text = true
 		status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		row.add_child(status_label)
-		var play := UI.button(tr("MENU_PLAY"), _play_saved.bind(i), 160.0)
+		texts.add_child(status_label)
+		var play := UI.button(tr("MENU_PLAY"), _play_saved.bind(i), 150.0)
 		play.custom_minimum_size.y = 72
 		play.focus_entered.connect(_preview_saved.bind(i))
 		play.mouse_entered.connect(_preview_saved.bind(i))
 		row.add_child(play)
-		var edit := UI.button(tr("EDIT"), func() -> void: _open_edit(_levels[i].duplicate(true), i, false), 160.0)
+		var edit := UI.button(tr("EDIT"), func() -> void: _open_edit(_levels[i].duplicate(true), i, false), 150.0)
 		edit.custom_minimum_size.y = 72
 		edit.focus_entered.connect(_preview_saved.bind(i))
 		row.add_child(edit)
-		var delete := UI.confirm_button(tr("DELETE"), tr("DELETE_CONFIRM"), _delete_saved.bind(i), 150.0)
+		var share := UI.button(tr("SHARE"), _share_saved.bind(i), 150.0)
+		share.custom_minimum_size.y = 72
+		share.focus_entered.connect(_preview_saved.bind(i))
+		row.add_child(share)
+		var delete := UI.confirm_button(tr("DELETE"), tr("DELETE_CONFIRM"), _delete_saved.bind(i), 140.0)
 		delete.custom_minimum_size.y = 72
 		row.add_child(delete)
 		_list_box.add_child(row)
@@ -328,6 +373,75 @@ func _play_saved(index: int) -> void:
 	level_data.index = index
 	GameState.editor_draft = {}
 	GameState.play_custom(level_data, false)
+
+
+## Copia al portapapeles un mensaje con el código del circuito, listo para pegarlo en
+## cualquier aplicación. Solo los superados: así quien lo recibe sabe que se puede terminar.
+func _share_saved(index: int) -> void:
+	if index >= _levels.size():
+		return
+	var level_data: Dictionary = _levels[index]
+	if not level_data.verified:
+		_show_message(tr("SHARE_NEEDS_VERIFIED"), 4.0)
+		return
+	var text: String = tr("SHARE_TEXT_FMT") % [level_data.name, tr("GAME_TITLE"), CustomLevel.to_code(level_data)]
+	DisplayServer.clipboard_set(text)
+	shared_text = text
+	_show_message(tr("SHARE_COPIED"), 4.0)
+
+
+## Si `text` lleva un código de circuito, pregunta si añadirlo a la lista. `explicit` es que lo
+## ha pedido el jugador (botón Pegar código): entonces también avisa si no hay código o está mal.
+func _offer_import(text: String, explicit: bool) -> void:
+	var result := CustomLevel.from_code(text)
+	if result.error != "":
+		if explicit:
+			_show_message(tr({none = "CODE_NONE", newer = "CODE_NEWER", bad = "CODE_BAD"}[result.error]), 4.0)
+		return
+	var level_data: Dictionary = result.level
+	for saved: Dictionary in _levels:
+		if saved.name == level_data.name and saved.pieces == level_data.pieces:
+			if explicit:
+				_show_message(tr("CODE_DUPLICATE") % level_data.name, 4.0)
+			return
+	if _levels.size() >= CustomLevel.MAX_LEVELS:
+		_show_message(tr("MAX_LEVELS_FMT") % CustomLevel.MAX_LEVELS)
+		return
+	GameState.offered_code = CustomLevel.to_code(level_data)
+	_set_preview(level_data)
+	_focus = _middle_of_preview()
+	_close_import()
+	_import_overlay = UI.overlay(tr("CODE_RECEIVED"), tr("CODE_ASK_FMT") % [level_data.name, level_data.pieces.size()], [
+		[tr("CODE_ADD"), _add_received.bind(level_data)],
+		[tr("NOT_NOW"), func() -> void:
+			_close_import()
+			_show_list()],
+	])
+	# Con un nombre largo la pregunta no cabe en una línea: que baje a la siguiente.
+	var ask: Label = _import_overlay.get_child(1).get_child(0).get_child(0).get_child(1)
+	ask.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ask.custom_minimum_size.x = 900.0
+	ui_root.add_child(_import_overlay)
+
+
+func _add_received(level_data: Dictionary) -> void:
+	_close_import()
+	var added := level_data.duplicate(true)
+	added.received = true
+	added.verified = false
+	added.best = 0.0
+	_levels.append(added)
+	CustomLevel.save_all(_levels)
+	_show_list()
+	_set_preview(added)
+	_focus = _middle_of_preview()
+	_show_message(tr("CODE_ADDED_FMT") % added.name, 4.0)
+
+
+func _close_import() -> void:
+	if _import_overlay != null:
+		_import_overlay.queue_free()
+		_import_overlay = null
 
 
 func _delete_saved(index: int) -> void:

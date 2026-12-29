@@ -236,7 +236,7 @@ func _build_main() -> Control:
 	var wifi := UI.button(tr("MENU_WIFI"), func() -> void: _show("multi"), 282.0)
 	wifi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	modes.add_child(wifi)
-	var create := UI.button(tr("CREATE_LEVELS"), _open_editor, 282.0)
+	var create := UI.button(tr("CREATE_LEVELS"), _open_editor.bind("main"), 282.0)
 	create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	modes.add_child(create)
 	# Opciones y Salir en una fila, para que el menú (con Continuar) quepa en 720 px de alto.
@@ -278,7 +278,7 @@ func _build_levels() -> Control:
 	title_row.add_child(_stars_total)
 	# Editor de circuitos (Mis circuitos), junto al título: abajo ya no cabe otro botón.
 	title_row.add_child(UI.spacer(0))
-	var create := UI.button(tr("CREATE_LEVELS"), _open_editor, 240.0)
+	var create := UI.button(tr("CREATE_LEVELS"), _open_editor.bind("levels"), 240.0)
 	create.custom_minimum_size.y = 64
 	create.theme_type_variation = UI.SECONDARY
 	create.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -305,7 +305,8 @@ func _build_levels() -> Control:
 	return box.get_parent()
 
 
-func _open_editor() -> void:
+func _open_editor(back: String) -> void:
+	GameState.editor_back = back
 	GameState.editor_draft = {}
 	GameState.open_editor()
 

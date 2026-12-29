@@ -176,6 +176,7 @@ func _check_editor() -> void:
 	_expect(editor._edit_screen.visible, "editor: sale sin avisar de los cambios sin guardar")
 	editor._on_exit_pressed()
 	_expect(editor._list_screen.visible, "editor: no sale al pulsar Salir dos veces")
+	_check_share_codes(editor)
 	# Todo cabe en 1280x720 en todos los idiomas (lista llena y editor).
 	editor._levels = []
 	for i in 6:
@@ -192,6 +193,15 @@ func _check_editor() -> void:
 		await get_tree().process_frame
 		var list_need: Vector2 = editor._list_screen.get_child(0).get_combined_minimum_size()
 		_expect(list_need.x <= 1280.0 and list_need.y <= 720.0, "editor: la lista (%s) mide %s y no cabe" % [locale, list_need])
+		# La pregunta de añadir un circuito recibido, con el nombre más largo posible.
+		var long_code := CustomLevel.to_code({name = "W".repeat(CustomLevel.MAX_NAME), pieces = _all_pieces()})
+		editor._offer_import(tr("SHARE_TEXT_FMT") % ["W", tr("GAME_TITLE"), long_code], true)
+		_expect(editor._import_overlay != null, "editor: no pregunta si añadir el circuito (%s)" % locale)
+		if editor._import_overlay != null:
+			await get_tree().process_frame
+			var ask_need: Vector2 = editor._import_overlay.get_child(1).get_child(0).get_combined_minimum_size()
+			_expect(ask_need.x <= 1280.0 and ask_need.y <= 720.0, "editor: la pregunta de añadir (%s) mide %s y no cabe" % [locale, ask_need])
+			editor._close_import()
 		editor._open_edit({name = "W".repeat(CustomLevel.MAX_NAME), pieces = [{t = "straight", o = ""}], verified = true, best = 99.9}, 0, true)
 		await get_tree().process_frame
 		for bar: Control in editor._edit_screen.get_children():
@@ -200,6 +210,49 @@ func _check_editor() -> void:
 	GameState.apply_language()
 	editor.queue_free()
 	await get_tree().process_frame
+
+
+## Compartir circuitos: el código va y vuelve igual, se encuentra dentro del mensaje, los
+## códigos estropeados o de versiones nuevas se rechazan, y el recibido se añade una sola vez.
+func _check_share_codes(editor: Node) -> void:
+	var original := {name = "Ñandú loco 🐦", pieces = _all_pieces(), verified = true, best = 12.5}
+	var code := CustomLevel.to_code(original)
+	_expect(code.begins_with(CustomLevel.CODE_PREFIX) and code.length() < 200, "código: formato o largo raro (%d): %s" % [code.length(), code])
+	var back := CustomLevel.from_code("Mira esto: " + code + " ¡a ver si puedes!")
+	_expect(back.error == "" and back.level.name == original.name and back.level.pieces == original.pieces,
+		"código: no vuelve igual (%s)" % back.error)
+	_expect(not back.level.verified and back.level.best == 0.0, "código: el recibido viene superado o con récord")
+	_expect(CustomLevel.from_code("hola, ¿qué tal?").error == "none", "código: encuentra un código donde no lo hay")
+	_expect(CustomLevel.from_code(code.left(code.length() - 3)).error == "bad", "código: acepta un código cortado")
+	_expect(CustomLevel.from_code(code.replace("MR1-", "MR2-")).error == "newer", "código: no avisa de versión nueva")
+	var body := code.trim_prefix(CustomLevel.CODE_PREFIX)
+	var mid := int(body.length() / 2.0)
+	var swapped := body.left(mid) + ("A" if body[mid] != "A" else "B") + body.substr(mid + 1)
+	_expect(CustomLevel.from_code(CustomLevel.CODE_PREFIX + swapped).error != "", "código: acepta un código con una letra cambiada")
+	# Compartir: solo los superados, y el mensaje lleva el código.
+	editor._levels = [original.duplicate(true), {name = "Sin superar", pieces = [{t = "straight", o = ""}], verified = false, best = 0.0}]
+	editor.shared_text = ""
+	editor._share_saved(1)
+	_expect(editor.shared_text == "", "compartir: deja compartir un circuito sin superar")
+	editor._share_saved(0)
+	_expect(CustomLevel.from_code(editor.shared_text).level.get("pieces", []) == original.pieces,
+		"compartir: el mensaje no lleva el circuito: %s" % editor.shared_text)
+	# Recibir: pregunta, se añade como recibido y una segunda vez ya no.
+	var received := {name = "De un amigo", pieces = [{t = "straight", o = "bumper"}, {t = "loop", o = ""}], verified = true, best = 3.0}
+	var message: String = tr("SHARE_TEXT_FMT") % [received.name, tr("GAME_TITLE"), CustomLevel.to_code(received)]
+	editor._offer_import(message, true)
+	_expect(editor._import_overlay != null, "recibir: no pregunta si añadirlo")
+	editor._add_received(CustomLevel.from_code(message).level)
+	var added: Dictionary = editor._levels.back()
+	_expect(editor._levels.size() == 3 and added.name == received.name and added.pieces == received.pieces
+		and added.received and not added.verified and editor._import_overlay == null, "recibir: no se añade bien: %s" % [added])
+	_expect(CustomLevel.sanitize(added).received, "recibir: la marca de recibido no se guarda")
+	editor._offer_import(message, true)
+	_expect(editor._import_overlay == null, "recibir: deja añadir dos veces el mismo circuito")
+	editor._offer_import("nada por aquí", true)
+	_expect(editor._import_overlay == null, "recibir: pregunta sin haber código")
+	editor._levels = []
+	editor._show_list()
 
 
 ## Jugar un circuito del editor: se construye, la canica espera apoyada en la salida, la pausa

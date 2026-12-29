@@ -91,6 +91,10 @@ var custom_from_editor := false
 ## Lo que había en el editor al ir a probar el circuito, para seguir al volver:
 ## {data, index (posición en la lista guardada o -1), dirty}. Vacío = abrir la lista.
 var editor_draft := {}
+## Pantalla del menú a la que vuelve el editor: la portada o la de niveles, según de dónde se abrió.
+var editor_back := "levels"
+## Último código de circuito que el editor ha ofrecido añadir al abrirse (para no insistir).
+var offered_code := ""
 
 
 func _ready() -> void:

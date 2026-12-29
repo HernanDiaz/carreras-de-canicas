@@ -635,6 +635,96 @@ static func sanitize_list(value: Variant) -> Array:
 	return result
 
 
+# --- Códigos para compartir ---------------------------------------------------
+# Un circuito cabe en un texto corto: "MR1-" y, en base64 (con - y _ en vez de + y /), el
+# nombre en UTF-8 con su longitud delante, el número de piezas, un byte por pieza (con el bit
+# alto puesto si lleva obstáculo, que va en el byte siguiente) y una suma de control.
+
+const CODE_PREFIX := "MR1-"
+## Orden fijo de piezas y obstáculos en los códigos: solo se puede añadir al final, nunca
+## cambiar el orden, o los códigos ya enviados cambiarían de circuito.
+const CODE_PIECES := ["straight", "left", "right", "down", "up", "bridge", "ice", "waves", "valley",
+	"bank_left", "bank_right", "conveyor", "crumble", "trapdoor", "seesaw", "turntable", "moving",
+	"jump", "barrels", "loop", "spiral", "chute", "funnel", "catapult", "tower"]
+const CODE_OBSTACLES := ["", "bumper", "spinner", "chaser", "patroller", "worm", "acid", "piston",
+	"pendulum", "crusher", "wind", "boost"]
+
+
+static func to_code(level_data: Dictionary) -> String:
+	var bytes := PackedByteArray()
+	var name_bytes := str(level_data.get("name", "")).left(MAX_NAME).to_utf8_buffer()
+	bytes.append(name_bytes.size())
+	bytes.append_array(name_bytes)
+	var pieces: Array = level_data.get("pieces", [])
+	bytes.append(pieces.size())
+	for piece: Dictionary in pieces:
+		var t := CODE_PIECES.find(piece.t)
+		var o := CODE_OBSTACLES.find(piece.get("o", ""))
+		if o > 0:
+			bytes.append(t | 0x80)
+			bytes.append(o)
+		else:
+			bytes.append(t)
+	bytes.append(_checksum(bytes))
+	var text := Marshalls.raw_to_base64(bytes).replace("+", "-").replace("/", "_").trim_suffix("=").trim_suffix("=")
+	return CODE_PREFIX + text
+
+
+## Busca un código de circuito en un texto (el mensaje entero que te han enviado). Devuelve
+## {error, level}: error "" si está bien, "none" si no hay código, "newer" si es de una versión
+## más nueva del juego (piezas que esta no tiene) y "bad" si está incompleto o mal copiado.
+static func from_code(text: String) -> Dictionary:
+	var regex := RegEx.create_from_string("MR([0-9]+)-([A-Za-z0-9_-]+)")
+	var found := regex.search(text)
+	if found == null:
+		return {error = "none", level = {}}
+	if found.get_string(1) != "1":
+		return {error = "newer", level = {}}
+	var body := found.get_string(2).replace("-", "+").replace("_", "/")
+	if body.length() % 4 == 1:
+		return {error = "bad", level = {}}
+	while body.length() % 4 != 0:
+		body += "="
+	var bytes := Marshalls.base64_to_raw(body)
+	if bytes.size() < 3 or _checksum(bytes.slice(0, bytes.size() - 1)) != bytes[bytes.size() - 1]:
+		return {error = "bad", level = {}}
+	var name_size := bytes[0]
+	var at := 1 + name_size
+	if at >= bytes.size() - 1:
+		return {error = "bad", level = {}}
+	var level_name := bytes.slice(1, at).get_string_from_utf8()
+	var count := bytes[at]
+	at += 1
+	var pieces := []
+	for i in count:
+		if at >= bytes.size() - 1:
+			return {error = "bad", level = {}}
+		var t := bytes[at] & 0x7f
+		var o := 0
+		if bytes[at] & 0x80:
+			at += 1
+			if at >= bytes.size() - 1:
+				return {error = "bad", level = {}}
+			o = bytes[at]
+		at += 1
+		if t >= CODE_PIECES.size() or o >= CODE_OBSTACLES.size():
+			return {error = "newer", level = {}}
+		pieces.append({t = CODE_PIECES[t], o = CODE_OBSTACLES[o]})
+	if at != bytes.size() - 1 or pieces.is_empty():
+		return {error = "bad", level = {}}
+	var level := sanitize({name = level_name, pieces = pieces})
+	if level.is_empty() or level.name == "":
+		return {error = "bad", level = {}}
+	return {error = "", level = level}
+
+
+static func _checksum(bytes: PackedByteArray) -> int:
+	var sum := 7
+	for b in bytes:
+		sum = (sum * 31 + b) % 251
+	return sum
+
+
 static func sanitize(value: Variant) -> Dictionary:
 	if not value is Dictionary:
 		return {}
@@ -656,4 +746,5 @@ static func sanitize(value: Variant) -> Dictionary:
 	var best_time := float(best) if (best is float or best is int) and float(best) > 0.0 else 0.0
 	# Un circuito que choca consigo mismo no se puede jugar bien: se guarda, pero sin superar.
 	var verified: bool = raw.get("verified", false) == true and layout(pieces).clash < 0
-	return {name = name, pieces = pieces, verified = verified, best = best_time if verified else 0.0}
+	return {name = name, pieces = pieces, verified = verified, best = best_time if verified else 0.0,
+		received = raw.get("received", false) == true}
