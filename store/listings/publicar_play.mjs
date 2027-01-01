@@ -3,7 +3,7 @@
 import { T, description, PLAY_LANG } from "./textos.mjs";
 import { gp } from "../../.secrets/gplay.mjs";
 const v = Number(process.argv[2]);
-if (v !== 12 && v !== 13) throw new Error("versión 12 o 13");
+if (![12, 13, 14].includes(v)) throw new Error("versión 12, 13 o 14");
 const P = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.hernandiaz.carrerasdecanicas";
 const e = (await gp("POST", P + "/edits", {})).json.id;
 for (const [l, t] of Object.entries(T)) {

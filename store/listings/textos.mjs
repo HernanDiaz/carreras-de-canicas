@@ -1,3 +1,4 @@
+import { EDITOR } from "./textos_editor.mjs";
 // Textos de las fichas de Google Play y App Store en los 15 idiomas del juego.
 // Dos variantes: "12" (lo que tiene la versión publicada 1.2: 10 niveles) y "13" (nivel 11,
 // acabados de canica y joystick táctil). `build(lang, version, store)` monta la descripción.
@@ -406,12 +407,19 @@ T.es_MX = { ...T.es,
 	wifi: T.es.wifi.replace("conectaos", "conéctense").replace("su propio móvil", "su propio celular"),
 };
 
+// Versión 14 (1.4): lo de la 13 más el editor de circuitos.
+for (const [l, e] of Object.entries(EDITOR)) Object.assign(T[l], e);
+
 export function description(lang, version, store) {
 	const t = T[lang];
 	const v = String(version);
-	const game = t.game.replace("{C}", t["c" + v]);
-	const bullets = [t["levels" + v], t.wifi_b, t["tilt" + v], t["stars" + v], t.ghost, t.lb, t.langs, t.noads, t.offline];
-	const body = store === "play" ? [t.open, t.wifi, game] : [t.open, game, t.wifi];
+	const pick = k => t[k + v] ?? t[k + "13"];
+	const game = t.game.replace("{C}", pick("c"));
+	const editor = version >= 14;
+	const bullets = [pick("levels"), ...(editor ? [t.editor_b] : []), t.wifi_b, pick("tilt"), pick("stars"), t.ghost, t.lb, t.langs, t.noads, t.offline];
+	const body = store === "play"
+		? (editor ? [t.open, t.editor, t.wifi, game] : [t.open, t.wifi, game])
+		: (editor ? [t.open, game, t.editor, t.wifi] : [t.open, game, t.wifi]);
 	return body.join("\n\n") + "\n\n" + bullets.map(b => "• " + b).join("\n");
 }
 
