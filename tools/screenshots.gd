@@ -21,6 +21,8 @@ const DEVICES := {
 const CAPTIONS := {
 	"en": [
 		"Watch out for hungry worms",
+		"Build your own tracks",
+		"Share them and race on them over Wi‑Fi",
 		"Earn 3 stars on every level",
 		"Race against your own ghost",
 		"Dodge crushers and conveyor belts",
@@ -31,6 +33,8 @@ const CAPTIONS := {
 	],
 	"es": [
 		"Cuidado con los gusanos hambrientos",
+		"Crea tus propios circuitos",
+		"Compártelos y echad carreras en ellos por Wi‑Fi",
 		"Consigue 3 estrellas en cada nivel",
 		"Compite contra tu propio fantasma",
 		"Esquiva prensas y cintas transportadoras",
@@ -50,9 +54,19 @@ const CAPTIONS := {
 ## no se guarda). `ui` = con la interfaz aunque el dispositivo no la lleve (Google Play).
 ## `zoom` agranda el tamaño virtual de la interfaz (se ve más pequeña) para que el texto de
 ## abajo no tape los botones.
+## `editor` abre el editor con el circuito EXAMPLE en la pestaña de piezas grandes; `custom`
+## juega ese circuito (no se guarda nada).
 const SHOTS := [
 	# El gusano sale del agujero y va a por la canica (se toma antes de que se la coma)
 	{level = 6, marble = Vector3(0.2, -3.5, -22.2), worm = true},
+	# Editor de circuitos con un circuito a medias de looping, espiral, catapulta y torre
+	{editor = true, ui = true, zoom = 1.25},
+	# Carrera Wi-Fi en ese circuito, antes del looping
+	{custom = true, marble = Vector3(0, 0.8, -7.0), rivals = [
+		{name = "Ana", slot = 1, offset = Vector3(-1.1, 0, 1.9)},
+		{name = "Luis", slot = 2, offset = Vector3(1.0, 0, -1.3)},
+		{name = "Sofía", slot = 3, offset = Vector3(-0.7, 0, 3.6)},
+	]},
 	# Nivel superado: 3 estrellas y récord, sobre el tobogán en espiral
 	{level = 6, marble = Vector3(25.24, -10.18, -134.8), result = true, ui = true, zoom = 1.25},
 	# Carrera contra tu fantasma en el pasillo de prensas
@@ -67,6 +81,13 @@ const SHOTS := [
 	{level = 7, marble = Vector3(8.5, -5.0, -60.5), time = 0.4, shoot_at = 1.6},
 	# Carrera en la cima de la torre
 	{level = 8, marble = Vector3(20.5, 10.5, -44.5), rivals = true},
+]
+
+## Circuito de ejemplo del editor: [pieza, obstáculo].
+const EXAMPLE := [
+	["straight", ""], ["straight", "bumper"], ["loop", ""], ["right", ""], ["spiral", ""],
+	["straight", "boost"], ["catapult", ""], ["left", ""], ["tower", ""], ["funnel", ""],
+	["straight", "spinner"],
 ]
 
 ## Progreso inventado para la captura de la selección de niveles (segundos por nivel).
@@ -90,7 +111,7 @@ var _placed := false
 func _initialize() -> void:
 	for locale in CAPTIONS:
 		for device in _devices():
-			for i in SHOTS.size():
+			for i in _shots():
 				_jobs.append({locale = locale, device = device, index = i})
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 	# La primera captura se lanza en el primer fotograma: antes, el autoload GameState
@@ -99,10 +120,18 @@ func _initialize() -> void:
 
 ## Dispositivos a generar: todos, o solo los indicados tras "--" (p. ej. -- android).
 func _devices() -> Array:
-	var wanted := OS.get_cmdline_user_args()
+	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return not a.begins_with("shots="))
 	if wanted.is_empty():
 		return DEVICES.keys()
 	return DEVICES.keys().filter(func(d: String) -> bool: return d in wanted)
+
+
+## Capturas a generar (índices desde 0): todas, o las de "shots=2,3" (numeradas desde 1).
+func _shots() -> Array:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("shots="):
+			return Array(arg.trim_prefix("shots=").split(",")).map(func(n: String) -> int: return int(n) - 1)
+	return range(SHOTS.size())
 
 
 func _next() -> void:
@@ -130,7 +159,15 @@ func _next() -> void:
 	root.add_child(_viewport)
 
 	var game_state := root.get_node("GameState")
-	if shot.get("menu", false):
+	game_state.custom = {}
+	if shot.get("editor", false):
+		# Se abre como al volver de probar un circuito (borrador), sin tocar los guardados.
+		game_state.editor_draft = {data = _example(), index = -1, dirty = false}
+		_scene = load("res://scenes/editor.tscn").instantiate()
+	elif shot.get("custom", false):
+		game_state.custom = _example()
+		_scene = load("res://scenes/game.tscn").instantiate()
+	elif shot.get("menu", false):
 		# Solo en memoria: la captura no guarda nada (el menú no llama a save_data).
 		game_state.best_times = MENU_TIMES.duplicate()
 		game_state.unlocked = MENU_TIMES.size() + 1
@@ -154,6 +191,22 @@ func _process(_delta: float) -> bool:
 		return false
 	_frame += 1
 	var shot: Dictionary = SHOTS[_jobs[_job].index]
+
+	if shot.get("editor", false):
+		if _frame == 2:
+			_scene._show_tab("big")
+			_scene._message.visible = false
+			# La interfaz del editor, encima de la franja del texto (si no, tapa las piezas).
+			if DEVICES[_jobs[_job].device].get("caption", true):
+				_scene.ui_root.offset_bottom = -118.0 * shot.get("zoom", 1.0)
+			# Se ve el circuito entero, un poco girado para que el looping y la torre luzcan.
+			_scene._follow = false
+			_scene._focus = _scene._middle_of_preview()
+			# En iPad, más estrecho, la cámara se aleja para que quepa a lo ancho.
+			_scene._zoom = 44.0 * maxf(1.0, 1400.0 / DEVICES[_jobs[_job].device].ui.x)
+		if _frame >= 60:
+			_save_shot()
+		return false
 
 	if shot.get("menu", false):
 		if _frame == 2:
@@ -233,13 +286,21 @@ func _place(shot: Dictionary) -> void:
 		var buttons := [[tr("NEXT_LEVEL"), func() -> void: pass], [tr("RETRY"), func() -> void: pass],
 				[tr("WORLD_RANKING"), func() -> void: pass]]
 		_scene._show_overlay(tr("LEVEL_CLEARED"), subtitle, buttons, load("res://scripts/ui.gd").stars(3, 64.0))
-	if shot.get("rivals", false):
+	if shot.has("rivals"):
 		var mesh: Mesh = (marble.get_node("Mesh") as MeshInstance3D).mesh
-		for rival in RIVALS:
+		for rival: Dictionary in (shot.rivals if shot.rivals is Array else RIVALS):
 			var remote := RemoteMarble.new()
 			_scene.add_child(remote)
 			remote.setup(mesh, root.get_node("Net").COLORS[rival.slot], rival.name)
 			remote.push_state(shot.marble + rival.offset, Vector3.ZERO, Quaternion(Vector3.UP, rival.slot))
+
+
+func _example() -> Dictionary:
+	var pieces := []
+	for step: Array in EXAMPLE:
+		pieces.append({t = step[0], o = step[1]})
+	var name := "Looping" if TranslationServer.get_locale().begins_with("es") else "Loop Party"
+	return {name = name, pieces = pieces, verified = false, best = 0.0}
 
 
 ## Franja inferior con el texto de la captura.
